@@ -32,6 +32,8 @@ async function create(args, open = () => connect(args)) {
     const man = await one(c, 'select id from public.curriculum_manifests where is_active and (capabilities->>\'blueprint_available\')::boolean limit 1')
     const uid = async kind => { const id = await one(c, 'select gen_random_uuid()'); await c.query('insert into auth.users (id,email,email_confirmed_at) values ($1,$2,now())', [id, `fxb-${kind}-${tag}@example.invalid`]); await c.query('insert into public.profiles (id) values ($1) on conflict do nothing', [id]); rec.users.push(id); save(); return id }
     const rev = await uid('rev'); await c.query("insert into public.user_roles (user_id, role) values ($1,'diagnostic_reviewer')", [rev])
+    // Registered as a FIXTURE reviewer (database owner only): it can clear fixture questions and nothing else.
+    await c.query("insert into public.content_reviewers (user_id, kind, attestation) values ($1,'test_fixture',$2)", [rev, `test-only fixture bank ${tag}`])
     const LEVELS = ['foundation', 'standard', 'difficult', 'stretch']
     const decide = async (item, ver) => {
       // The real reviewer commands: a level and rationale are confirmed for the exact version, then the item is approved. Synthetic labels exercise software branching; they are not CFA calibration.
@@ -136,6 +138,8 @@ async function create(args, open = () => connect(args)) {
         await c.query("insert into public.item_validations (item_id, reviewer_role, status, detail, item_version) values ($1,'editorial_verifier','PASS','{\"gate\":\"editorial\",\"detail\":\"solved cold to the declared key (fixture)\"}',1), ($1,'editorial_verifier','PASS','{\"gate\":\"verdict\",\"detail\":\"all gates passed (fixture)\"}',1)", [id])
       }
     }
+    await c.query("insert into public.content_rights (item_id, reference, confirmed_by) select id, 'synthetic fixture content', $2 from public.assessment_items where id = any($1) and batch_id is null", [rec.items, rev])
+    for (const batch of rec.batches ?? []) await c.query("insert into public.content_rights (batch_id, reference, confirmed_by) values ($1,'synthetic fixture content',$2)", [batch, rev])
     save(); console.log(JSON.stringify({ tag, items: rec.items.length, families: rec.families.length, concepts: rec.concepts.length, approvals: rec.approvals, file: out }))
   } catch (e) { save(); console.error('create failed:', e.message, '- recorded rows remain in', out, '; run destroy'); process.exitCode = 1 } finally { await c.end() }
 }
@@ -175,6 +179,7 @@ async function destroy(args, open = () => connect(args)) {
     await run('signoffs', 'delete from public.concept_signoffs where concept_id = any($1)', [rec.concepts])
     await run('map', 'delete from public.concept_outcome_map where concept_id = any($1)', [rec.concepts])
     await run('concepts', 'delete from public.curriculum_concepts where id = any($1)', [rec.concepts])
+    await run('rights', 'delete from public.content_rights where confirmed_by = any($1)', [rec.users]); await run('content reviewers', 'delete from public.content_reviewers where user_id = any($1)', [rec.users])
     await run('roles', 'delete from public.user_roles where user_id = any($1)', [rec.users]); await run('profiles', 'delete from public.profiles where id = any($1)', [rec.users]); await run('users', 'delete from auth.users where id = any($1)', [rec.users])
     const left = Number(await one(c, "select count(*) from public.assessment_items where id = any($1)", [rec.items]))
     const conceptsLeft = Number(await one(c, 'select count(*) from public.curriculum_concepts where id = any($1)', [rec.concepts]))

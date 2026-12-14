@@ -5,7 +5,7 @@
 import { createClient } from '@supabase/supabase-js'
 import * as dotenv from 'dotenv'; dotenv.config({ path: '.env.local', quiet: true } as any)
 import ICAL from 'ical.js'
-import { createStudent, preflightServer, makeCheck, classLedPersona } from './lib/e2eSession'
+import { createStudent, preflightServer, makeCheck, classLedPersona, CLASS_ENDS_ON } from './lib/e2eSession'
 import { addDays, todayInZone } from '../src/lib/planning/studyWeek'
 import { getStudyWeekContext } from '../src/lib/planning/schedule'
 
@@ -26,24 +26,24 @@ const wd = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay()
     const blocksBefore = (await admin.from('plan_blocks').select('id', { count: 'exact', head: true }).eq('user_id', S.id)).count
     const s0 = (await series()).filter(r => r.status === 'active')
     const ctx0 = await getStudyWeekContext(S.id, addDays(today, 10))
-    check('before: two active weekly class series end 2027-01-01 and the cycle is class-anchored (Tuesday to Monday)', s0.length === 2 && s0.every(r => r.ends_on === '2027-01-01') && ctx0.classLed === true && wd(ctx0.week.startDate) === 2)
+    check('before: two active weekly class series end on their set date and the cycle is class-anchored (Tuesday to Monday)', s0.length === 2 && s0.every(r => r.ends_on === CLASS_ENDS_ON) && ctx0.classLed === true && wd(ctx0.week.startDate) === 2)
 
     const done = await S.s.post('/api/profile/classes-completed', { done: true })
     const s1 = (await series()).filter(r => r.status === 'active')
-    check('marking finished ends BOTH active series on the effective date (today), remembering their previous end, in one command', done.body.ok === true && done.body.seriesEnded === 2 && s1.every(r => r.ends_on === today && r.ended_by_completion && r.ends_on_before_completion === '2027-01-01'), JSON.stringify(done.body))
+    check('marking finished ends BOTH active series on the effective date (today), remembering their previous end, in one command', done.body.ok === true && done.body.seriesEnded === 2 && s1.every(r => r.ends_on === today && r.ended_by_completion && r.ends_on_before_completion === CLASS_ENDS_ON), JSON.stringify(done.body))
     check('the profile date and the roadmap input agree with it', (await admin.from('profiles').select('classes_completed_at').eq('id', S.id).single()).data!.classes_completed_at === today)
     check('the accepted current cycle, its tasks and the class series rows are untouched (nothing deleted, nothing rewritten)', JSON.stringify((await admin.from('planning_cycles').select('id, starts_at_local, ends_at_local').eq('user_id', S.id).eq('status', 'active').single()).data) === JSON.stringify(cycleBefore) && (await admin.from('plan_blocks').select('id', { count: 'exact', head: true }).eq('user_id', S.id)).count === blocksBefore && (await series()).length === 3)
     const ctx1 = await getStudyWeekContext(S.id, addDays(today, 10))
     check('prospective cycles are no longer class-anchored: a week after the effective date runs the self-study Monday–Sunday boundary', ctx1.classLed === false && wd(ctx1.week.startDate) === 1, JSON.stringify([ctx1.classLed, ctx1.week.startDate]))
     const again = await S.s.post('/api/profile/classes-completed', { done: true })
-    check('repeating the command is idempotent (no series re-ended, previous ends not overwritten)', again.body.seriesEnded === 0 && (await series()).filter(r => r.status === 'active').every(r => r.ends_on_before_completion === '2027-01-01'))
+    check('repeating the command is idempotent (no series re-ended, previous ends not overwritten)', again.body.seriesEnded === 0 && (await series()).filter(r => r.status === 'active').every(r => r.ends_on_before_completion === CLASS_ENDS_ON))
     const ics = async (q: string) => { const r = await S.s.req(`/api/calendar/export?classes=1&${q}`); return new ICAL.Component(ICAL.parse(await r.text())).getAllSubcomponents('vevent').filter((e: any) => /class|Class/.test(String(e.getFirstPropertyValue('summary')))) }
     const future = await ics(`from=${addDays(today, 3)}&to=${addDays(today, 17)}`)
     check('the calendar export has no class occurrences after the effective date', future.length === 0, String(future.length))
 
     const undo = await S.s.post('/api/profile/classes-completed', { done: false })
     const s2 = await series()
-    check('undo restores exactly the series the command ended (back to 2027-01-01) and clears the date', undo.body.ok === true && undo.body.seriesRestored === 2 && s2.filter(r => r.status === 'active').every(r => r.ends_on === '2027-01-01' && !r.ended_by_completion && r.ends_on_before_completion === null) && (await admin.from('profiles').select('classes_completed_at').eq('id', S.id).single()).data!.classes_completed_at === null)
+    check('undo restores exactly the series the command ended (back to their set date) and clears the date', undo.body.ok === true && undo.body.seriesRestored === 2 && s2.filter(r => r.status === 'active').every(r => r.ends_on === CLASS_ENDS_ON && !r.ended_by_completion && r.ends_on_before_completion === null) && (await admin.from('profiles').select('classes_completed_at').eq('id', S.id).single()).data!.classes_completed_at === null)
     check('undo does NOT revive an unrelated archived series', s2.find(r => r.id === cancelled.id)!.status === 'archived' && s2.find(r => r.id === cancelled.id)!.ends_on === null)
     const ctx2 = await getStudyWeekContext(S.id, addDays(today, 10))
     check('after undo prospective cycles are class-anchored again', ctx2.classLed === true && wd(ctx2.week.startDate) === 2)
@@ -65,7 +65,7 @@ const wd = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay()
     await admin.from('calendar_commitments').update({ ends_on: addDays(today, 40) }).eq('id', act[0].id)
     const undo2 = await S.s.post('/api/profile/classes-completed', { done: false })
     const s3 = await series()
-    check('undo keeps a series the student edited after finishing (not overwritten) and restores the untouched one', undo2.body.ok === true && s3.find(r => r.id === act[0].id)!.ends_on === addDays(today, 40) && s3.find(r => r.id === act[1].id)!.ends_on === '2027-01-01' && (undo2.body.kept ?? []).some((k: any) => k.id === act[0].id && k.reason === 'edited'), JSON.stringify(undo2.body))
+    check('undo keeps a series the student edited after finishing (not overwritten) and restores the untouched one', undo2.body.ok === true && s3.find(r => r.id === act[0].id)!.ends_on === addDays(today, 40) && s3.find(r => r.id === act[1].id)!.ends_on === CLASS_ENDS_ON && (undo2.body.kept ?? []).some((k: any) => k.id === act[0].id && k.reason === 'edited'), JSON.stringify(undo2.body))
     check('and nothing stays flagged as ended-by-completion afterwards', (await series()).every(r => !r.ended_by_completion))
     // a series added after finishing is ended by the next finish and restored by its undo; an archived one is never touched
     const added = await admin.from('calendar_commitments').insert({ user_id: S.id, label: 'Added later class', kind: 'class', recurrence: 'weekly', weekdays: [3], start_time: '18:00', end_time: '19:00', starts_on: '2026-01-01', ends_on: '2027-02-01', status: 'active', is_protected: true, starts_at: '2026-01-01T18:00:00Z', ends_at: '2026-01-01T19:00:00Z' }).select('id').single(); if (added.error) throw new Error('added series: ' + added.error.message)

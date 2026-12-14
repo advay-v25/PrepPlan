@@ -45,7 +45,7 @@ export function RepairFollowUp({ attemptId, alsoAttemptIds = [], limit }: { atte
     try {
       const r = await (await fetch('/api/diagnostic/repair/accept', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proposalId: preview.proposalId, idempotencyKey: key }) })).json()
       if (r.ok) { setSaved(`${r.taskIds.length} item${r.taskIds.length === 1 ? '' : 's'} added to your calendar${r.waitingChecks?.length ? '; the re-check stays waiting for a later week' : ''}.`); setPreview(null); await load() }
-      else { setError(r.message ?? 'Save not confirmed.'); if (['stale', 'unavailable', 'cycle_changed'].includes(r.code)) setPreview(null) }   // choices are kept
+      else { setError(r.message ?? 'Save not confirmed.'); if (['stale', 'time_passed', 'unavailable', 'cycle_changed'].includes(r.code)) setPreview(null) }   // choices are kept
     } catch { setError('Save not confirmed. Check your calendar, or confirm again: confirming twice cannot add the work twice.') } finally { setBusy(false) }
   }
 
@@ -77,7 +77,9 @@ export function RepairFollowUp({ attemptId, alsoAttemptIds = [], limit }: { atte
             </select><br /><small>{t.rationale}</small></li>)))}</ul>}
         {plan.check && <p><strong>{plan.check.title}</strong> · {plan.check.duration_minutes} min · {day(plan.check.local_date)}. <small>It checks only the repairs listed above, with questions you have not seen. It cannot start until every one of those repairs is finished.</small></p>}
         {plan.waitingChecks.map((w, i) => <p key={i}><strong>Re-check waiting.</strong> {w.reason}</p>)}
-        {plan.unplaced.length > 0 && <div><strong>Not placed this week</strong><ul>{plan.unplaced.map(u => <li key={u.threadId}>{u.conceptName}: {u.reason} <small>It stays open and is offered when you review next week.</small></li>)}</ul></div>}
+        {plan.unplaced.length > 0 && <div><strong>Not placed this week</strong><ul>{plan.unplaced.map(u => <li key={u.threadId}>{u.conceptName}: {u.reason} <small>It stays open and is offered when you review next week.</small>
+          {/* A day the student chose can pass or fill before they confirm: let them release that choice. */}
+          {Object.keys(overrides).some(k => k.startsWith(`${u.threadId}:`)) && <> <button type="button" className="text-button" disabled={busy} onClick={() => { const o = Object.fromEntries(Object.entries(overrides).filter(([k]) => !k.startsWith(`${u.threadId}:`))); setOverrides(o); void build(o) }}>Choose the day again</button></>}</li>)}</ul></div>}
         {plan.tasks.length === 0 && !plan.check && <p>Nothing fits in this week. <Link href="/app/review-week" className="prose-link">Review the week</Link> and these repairs are offered in the next one.</p>}
         {error && <p role="alert" className="review-error">{error}</p>}
         <button type="button" className="secondary-button" disabled={busy} onClick={() => setPreview(null)}>Back</button>{' '}

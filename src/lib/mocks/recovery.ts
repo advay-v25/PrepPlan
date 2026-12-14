@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { createAdminClient } from '../supabase/admin'
 import { readAll } from '../supabase/readAll'
 import { addDays, todayInZone } from '../planning/studyWeek'
+import { fitFrom, reviewedFit, sameReview, stampReview } from '../planning/pulse/firstCycle'
 import { roomOfDay } from '../planning/classlog/service'
 import { FLOOR_TASK_MINUTES, sittingCeiling } from '../planning/classlog/consolidation'
 import type { MockReport, RecoverySelection, SelectionItem } from './report'
@@ -110,7 +111,7 @@ async function studyHorizon(userId: string): Promise<{ state: 'open' | 'sat' | '
   return data as any
 }
 
-export async function previewRecovery(userId: string, report: MockReport, selection: RecoverySelection, now = new Date()): Promise<RecoveryPreview> {
+export async function previewRecovery(userId: string, report: MockReport, selection: RecoverySelection, now = new Date(), from = fitFrom(now)): Promise<RecoveryPreview> {
   const admin = createAdminClient()
   if (report.status !== 'active') return { ok: false, code: 'withdrawn', message: 'That report was withdrawn.' }
   const [{ data: cycle }, { data: profile }, horizon] = await Promise.all([
@@ -176,7 +177,7 @@ export async function previewRecovery(userId: string, report: MockReport, select
   const first = today > starts ? today : starts
   const lastDay = horizon.last && horizon.last < ends ? addDays(horizon.last, 1) : ends     // exclusive bound: never past the last study day
   const days: { date: string; gaps: number[] }[] = []
-  for (let d = first; d < lastDay; d = addDays(d, 1)) days.push({ date: d, gaps: await roomOfDay(userId, d, tz, now, open.filter(t => t.local_date === d)) })
+  for (let d = first; d < lastDay; d = addDays(d, 1)) days.push({ date: d, gaps: await roomOfDay(userId, d, tz, from, open.filter(t => t.local_date === d)) })
   const usableMinutes = days.reduce((n, d) => n + d.gaps.reduce((s, g) => s + g, 0), 0)
 
   const placed: RecoveryTask[] = [], alreadyPlanned: { itemKey: string; title: string; status: ItemStatus; note: string; href?: string }[] = [], remainder: { itemKey: string; title: string; minutes: number; reason: string }[] = []
@@ -224,8 +225,9 @@ export async function previewRecovery(userId: string, report: MockReport, select
     'Nothing already planned or committed was moved to make room, and no mock was added.',
   ] } : null
   if (await readToken() !== sourceToken) return { ok: false, code: 'preview_changed', message: 'Your week changed while the preview was prepared. Try again; nothing was changed.' }
-  const fingerprint = createHash('sha256').update(JSON.stringify({ r: report.id, v: report.version, c: cycle.id, s: sourceToken, e: ends, l: limit, h: [horizon.state, horizon.last, horizon.kind], n: runwayNote(daysToExam), t: narrowing?.tradeoffs ?? null,
+  const reviewed = createHash('sha256').update(JSON.stringify({ r: report.id, v: report.version, c: cycle.id, s: sourceToken, e: ends, l: limit, h: [horizon.state, horizon.last, horizon.kind], n: runwayNote(daysToExam), t: narrowing?.tradeoffs ?? null,
     p: placed.map(t => [t.sourceKey, t.date, t.minutes, t.outcomeId, t.readingId]), a: alreadyPlanned.map(x => [x.itemKey, x.status]), m: remainder.map(x => [x.itemKey, x.minutes]), d: wouldDrop.map(x => x.itemKey) })).digest('hex').slice(0, 24)
+  const fingerprint = stampReview(reviewed, from)
   void describeScore
   return { ok: true, fingerprint, reportId: report.id, reportVersion: report.version, cycleId: cycle.id as string, maxSitting: limit, today, cycleEnds: ends, runway: { daysToExam, note: runwayNote(daysToExam) },
     lastStudyDay: horizon.last, narrowing, wouldDrop, placed, alreadyPlanned, remainder, displaced: [], usableMinutes, sourceToken }
@@ -251,9 +253,9 @@ export async function acceptRecovery(userId: string, report: MockReport, a: { ke
     throw new ReportError('That retry does not match the request it was started with. Nothing was changed.', 'KEY_REUSED', 409)
   }
   if (report.version !== version) throw new ReportError('The mock report changed since you reviewed the plan. Review the updated plan; nothing was changed.', 'preview_changed', 409)
-  const p = await previewRecovery(userId, report, a.selection, now)
+  const p = await previewRecovery(userId, report, a.selection, now, reviewedFit(a.fingerprint, now))
   if (!p.ok) throw new ReportError(p.message, p.code, 409)
-  if (p.fingerprint !== a.fingerprint) throw new ReportError('Your week, your exam dates or this report changed since you reviewed the plan. Review the updated plan; nothing was changed.', 'preview_changed', 409)
+  if (!sameReview(p.fingerprint, a.fingerprint)) throw new ReportError('Your week, your exam dates or this report changed since you reviewed the plan. Review the updated plan; nothing was changed.', 'preview_changed', 409)
   const unconfirmed = p.wouldDrop.filter(d => !confirm.includes(d.itemKey))
   if (unconfirmed.length) throw new ReportError(`This would drop work you chose earlier (${unconfirmed.map(d => d.label).join('; ')}). Confirm the removal or keep it; nothing was changed.`, 'removal_unconfirmed', 409, { wouldDrop: unconfirmed })
   const tasks = p.placed.map(t => ({ id: `mr-${createHash('sha1').update(`${a.key}:${t.sourceKey}`).digest('hex').slice(0, 24)}`, source_key: t.sourceKey, task_type: t.taskType, local_date: t.date, duration_minutes: t.minutes, title: t.title,

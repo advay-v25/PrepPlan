@@ -85,7 +85,10 @@ export async function freeRangesForDates(userId: string, dates: string[], timezo
     ranges: Object.fromEntries(dates.map(date => [date, today && date < today ? [] : freeRangesFrom(inputs, new Date(`${date}T12:00:00Z`).getUTCDay() as Weekday, date, timezone, notBefore)])) }
 }
 
-function freeRangesFrom(inputs: Awaited<ReturnType<typeof capacityInputs>>, weekday: Weekday, date: string, timezone: string, notBefore?: Date): Range[] {
+export type CapacityInputs = Awaited<ReturnType<typeof capacityInputs>>
+
+/** Pure: the free ranges one date would have under the given inputs (the setup preview supplies inputs that are not saved). */
+export function freeRangesFrom(inputs: CapacityInputs, weekday: Weekday, date: string, timezone: string, notBefore?: Date): Range[] {
   // The local calendar day's real UTC span, not the UTC calendar day's — a timezone offset can otherwise
   // put a genuinely same-day one-off class just outside a naive UTC-midnight window.
   const dayStart = zonedTimeToUtc(date, '00:00', timezone).toISOString()

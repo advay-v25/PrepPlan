@@ -12,6 +12,8 @@ function configuration(args, env) {
   if (args.filter(a => a.startsWith('--confirm-target=')).length > 1) fail('Specify only one target confirmation.');
   const target = args.find(a => a.startsWith('--env=')).slice(6);
   const apply = args.includes('--apply');
+  // A loaded local stack means the caller's app data is local: a script that then opens a hosted database is a mistake, whatever file it names.
+  if (target !== 'local' && process.env.LOCAL_STACK === '1') fail('A local test stack is loaded (LOCAL_STACK=1); refusing a hosted target.');
   let connection, identity;
   if (target === 'local') {
     let url;

@@ -168,12 +168,13 @@ test('partial class -> Home/Tests agree -> whole confirmation -> they agree agai
   const D = addDays(S.today, 2), D2 = addDays(S.today, 4)
   await rec.api('fixture: two ordered sittings of one task on the same day', async () => {
     const row = (id: string, title: string, o: Record<string, unknown>) => ({ id, user_id: S.id, cycle_id: S.cycle, title, detail: '', task_type: 'study', origin: 'planner', priority: 'core', placement: 'day_preferred', execution: 'not_started', local_date: D, day: D, duration_minutes: 30, duration: '30', created_by: 'algorithm', dependencies: [], ...o })
-    await db.from('plan_blocks').insert([row(A, 'Order probe sitting 1', { sitting_ordinal: 1 }), row(B, 'Order probe sitting 2', { sitting_ordinal: 2, dependencies: [A] })]).throwOnError()
+    await db.from('plan_blocks').insert([row(A, 'Order probe sitting 1', { sitting_ordinal: 1 }), row(B, 'Order probe sitting 2', { sitting_ordinal: 2, dependencies: [A], local_date: D2, day: D2 })]).throwOnError()
   })
   await rec.browser('ordered-move refusal: the Coach previews the move, the student confirms, the authoritative boundary refuses it with a useful reason and a Calendar link; nothing moved', async () => {
     await page.goto(`/app/coach?task=${A}`)
     const reply = await ask(page, `Move it to ${D2}`)
     await expect(reply.getByRole('group', { name: 'Suggested change' })).toBeVisible()
+    await db.from('plan_blocks').update({ local_date: D, day: D }).eq('id', B).throwOnError()   // after the preview, sitting 2 moves earlier in another tab
     const a0 = (await db.from('plan_blocks').select('local_date, revision').eq('id', A).single()).data!
     expectRefusal = true
     await reply.getByRole('button', { name: 'Confirm' }).click()

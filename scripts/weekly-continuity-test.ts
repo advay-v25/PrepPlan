@@ -91,6 +91,11 @@ test('placed work comes first in date order and unplaced work follows', () => {
   assert.deepEqual(due.map(t => t.id), ['a', 'b', 'u'])
 })
 
+test('sittings of one day are carried in their own order, whatever order the rows arrive in', () => {
+  const rows = [10, 2, 1].map(n => blk(`id-${20 - n}`, { title: `Study: Returns · sitting ${n} of 10`, localDate: '2026-10-27' }))
+  assert.deepEqual(selectDueTasks(rows, END, null).map(t => t.title.split('sitting ')[1]), ['1 of 10', '2 of 10', '10 of 10'])
+})
+
 // --- Observed study pace -----------------------------------------------------------------------------
 
 const band = (n: number) => new Map(['m1', 'm2', 'm3', 'm4', 'm5'].map(id => [id, n]))

@@ -8,6 +8,8 @@ on:
 
 jobs:
   tick:
+    # Off until the owner sets the repository variable REMINDERS_ENABLED to 'true' (Settings, Secrets and variables, Actions), after real delivery and replay checks.
+    if: vars.REMINDERS_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger reminders worker

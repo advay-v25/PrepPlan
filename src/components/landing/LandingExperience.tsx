@@ -18,7 +18,7 @@ const WEEK: Task[] = [
 ]
 const TABS = [
   { key: 'plan', label: 'Plan', title: 'Study goes where your week has room', text: 'You tell PrepPlan the hours you really have, around work, classes and life, and it places each session inside them' },
-  { key: 'check', label: 'Check', title: 'A short paper every Sunday', text: 'It measures what you can apply, what you missed, and how sure you were when you answered' },
+  { key: 'check', label: 'Check', title: 'A short paper closes the week', text: 'Where reviewed questions cover what you studied, it shows what you can apply, what you missed, and how sure you were. Where they do not, PrepPlan says so and your planning carries on' },
   { key: 'repair', label: 'Repair', title: 'A miss becomes one small task', text: 'The cause is usually a prerequisite or a misconception, so that is what gets scheduled, not a re-read of the whole chapter' },
   { key: 'prove', label: 'Prove', title: 'Then it checks the fix held', text: 'After a gap, a fresh question confirms the repair worked, and only then does your understanding move' },
 ] as const
@@ -30,6 +30,7 @@ const SIGNALS = [
 ]
 const FAQ = [
   ['Is it a course?', 'No, it does not teach chapters. It tells you what to study, when, and how much, then checks that it worked. Use the materials you already have'],
+  ['Are there questions for every topic?', 'Not yet. This private beta offers a paper only where questions have been reviewed for what you studied; planning, logging and your weekly review work without them'],
   ['Will it predict if I pass?', 'No. It shows four separate signals and never blends them into one number'],
   ['Is it affiliated with CFA Institute?', 'No, PrepPlan is independent and not endorsed by CFA Institute'],
 ]

@@ -61,6 +61,13 @@ const NIGHT = new Date('2026-11-17T23:30:00Z')
     a = await appt(d); j = await job('assessment_upcoming', a, `assessment_upcoming:${a}:${d}`)
     await admin.from('mock_appointments').update({ status: 'cancelled' }).eq('id', a)
     check('a cancelled mock sends nothing', (await run(j, NOON)).cancelled === 1)
+    // The worker was down past the mock: the appointment is still marked planned on its date, but "coming up" would now be false.
+    const gone2 = '2026-11-16'
+    a = await appt(gone2); j = await job('assessment_upcoming', a, `assessment_upcoming:${a}:${gone2}`)
+    const beforeLate = sent.length
+    check('a reminder claimed after the mock\u2019s date is cancelled, never sent as upcoming', (await run(j, NOON)).cancelled === 1 && sent.length === beforeLate && (await status(j)).cancelled_reason === 'no_longer_relevant', JSON.stringify(await status(j)))
+    a = await appt('2026-11-17'); j = await job('assessment_upcoming', a, `assessment_upcoming:${a}:2026-11-17`)
+    check('on the day itself it still sends (the evening-before time was missed, the mock is still ahead of the day\u2019s end)', (await run(j, NOON)).sent === 1)
 
     console.log('\nPreferences, exam, review')
     a = await appt(d); j = await job('assessment_upcoming', a, `assessment_upcoming:${a}:${d}`)
@@ -115,11 +122,103 @@ const NIGHT = new Date('2026-11-17T23:30:00Z')
     await processClaimedReminders(transport(), [c1], NOON)
     check('exactly one send happened for that job', sent.length === before2 + 1)
 
+    console.log('\nPaging and concurrent claims (the real claim command; local stack only, since it claims every due job)')
+    if (process.env.LOCAL_STACK === '1' && /^http:\/\/127\.0\.0\.1:/.test(process.env.NEXT_PUBLIC_SUPABASE_URL!)) {
+      const mine = new Set((await admin.from('reminder_jobs').insert(Array.from({ length: 60 }, (_, i) => ({ user_id: uid, kind: 'weekly_review_ready', ref_id: a, job_key: `paging:${uid}:${i}`, send_at: new Date(Date.now() - 60_000).toISOString(), link: '/app/review-week' }))).select('id').throwOnError()).data!.map(x => x.id as string))
+      const claimPage = async () => ((await admin.rpc('claim_reminder_jobs', { p_limit: 25, p_lease_seconds: 600 }).throwOnError()).data as { id: string }[]).map(x => x.id)
+      const pages = await Promise.all([claimPage(), claimPage()])
+      for (let page = await claimPage(); page.length; page = await claimPage()) pages.push(page)
+      const claimed = pages.flat().filter(id => mine.has(id))
+      check('sixty due jobs are claimed in pages of at most 25, concurrently, each exactly once', pages.every(p => p.length <= 25) && claimed.length === 60 && new Set(claimed).size === 60, JSON.stringify(pages.map(p => p.length)))
+      await admin.from('reminder_jobs').delete().in('id', [...mine]).throwOnError()
+
+      // A worker that stops before dispatch on every attempt: the job is closed as failed, once, and never claimed again.
+      const stranded = async (key: string, attempts: number, leaseMs: number) => (await admin.from('reminder_jobs').insert({ user_id: uid, kind: 'weekly_review_ready', ref_id: a, job_key: `${key}:${uid}`, send_at: new Date(Date.now() - 60_000).toISOString(), link: '/app/review-week', status: 'sending', attempts, lease_until: new Date(Date.now() + leaseMs).toISOString() }).select('id').single().throwOnError()).data!.id as string
+      const spent = await stranded('spent', 3, -1000), twice = await stranded('twice', 2, -1000), working = await stranded('working', 3, 600_000)
+      const swept = await claimPage()
+      const dead = await status(spent)
+      check('three abandoned attempts end as failed with the reason, not left sending and not claimed', dead.status === 'failed' && dead.attempts === 3 && /nothing was sent/.test(dead.last_error ?? '') && !swept.includes(spent), JSON.stringify(dead))
+      check('an abandoned job with an attempt left is claimed again; a live third attempt is untouched', swept.includes(twice) && (await status(twice)).attempts === 3 && !swept.includes(working) && (await status(working)).status === 'sending')
+      check('a failed job is not revived by a later sweep', !(await claimPage()).includes(spent) && (await status(spent)).status === 'failed')
+      await admin.from('reminder_jobs').delete().in('id', [spent, twice, working]).throwOnError()
+    } else console.log('  - skipped outside the local stack')
+
     console.log('\nPreference writes')
     const r = await savePrefs(uid, { weeklyReviewReminders: false, quietStart: '22:15' })
     check('a patch writes only its fields and returns the saved row with sync state', r.prefs?.weeklyReviewReminders === false && r.prefs?.quietStart === '22:15' && r.prefs?.assessmentReminders === true && r.sync === 'ok')
     let bad = false; try { await savePrefs(uid, { quietEnd: '7am' }) } catch { bad = true }
     check('an invalid time is rejected and nothing changes', bad && (await loadPrefs(uid)).quietEnd === '08:00')
+
+    console.log('\nSaved, but the follow-up fails (the real service, one dependency made to fail)')
+    const realFetch = globalThis.fetch
+    const failing = async <T>(match: (url: string, method: string) => boolean, work: () => Promise<T>) => {
+      globalThis.fetch = ((input: any, init?: RequestInit) => match(String(input?.url ?? input), init?.method ?? 'GET') ? Promise.resolve(Response.json({ message: 'injected' }, { status: 500 })) : realFetch(input, init)) as typeof fetch
+      try { return await work() } finally { globalThis.fetch = realFetch }
+    }
+    const unreadable = await failing(url => url.includes('/mock_appointments'), () => savePrefs(uid, { assessmentReminders: true, quietStart: '19:45' }))
+    check('an unreadable source after the save: the choice is saved and the follow-up reports unknown', unreadable.sync === 'unknown' && (await loadPrefs(uid)).quietStart === '19:45', JSON.stringify(unreadable))
+    await appt(d)
+    const unwritable = await failing((url, method) => url.includes('/reminder_jobs') && method !== 'GET', () => savePrefs(uid, { quietStart: '19:30' }))
+    check('a failed job write after the save: the choice is saved and the follow-up reports pending', unwritable.sync === 'pending' && (await loadPrefs(uid)).quietStart === '19:30', JSON.stringify(unwritable))
+    check('the next ordinary reconcile completes the follow-up', (await syncReminders(uid)).unknown === false)
+    const [one, two] = await Promise.all([savePrefs(uid, { weeklyReviewReminders: true }), savePrefs(uid, { quietEnd: '07:15' })])
+    const both = await loadPrefs(uid)
+    check('two tabs changing different choices at once keep both', both.weeklyReviewReminders === true && both.quietEnd === '07:15' && !!one.prefs && !!two.prefs, JSON.stringify(both))
+    await setPrefs({ quiet_end: '08:00' })
+
+    console.log('\nSat, then a new sitting explicitly activated')
+    await savePrefs(uid, { assessmentReminders: true, quietStart: '10:00', quietEnd: '10:00' })
+    await admin.from('reminder_jobs').delete().eq('user_id', uid).throwOnError()
+    await admin.from('mock_appointments').delete().eq('user_id', uid).throwOnError()
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const soon = day(1), onExam = day(2), newExam = onExam
+    const mock = async (date: string) => { const id = await appt(date); return { id, date, key: `assessment_upcoming:${id}:${date}` } }
+    const resumes = await mock(soon), atSend = await mock(soon), afterExam = await mock(onExam), delivered = await mock(soon), maybe = await mock(soon)
+    await syncReminders(uid)
+    const row = async (m: { key: string }) => (await admin.from('reminder_jobs').select('id, status, cancelled_reason, send_at').eq('job_key', m.key).single().throwOnError()).data!
+    const count = (m: { key: string }) => sent.filter(k => k === m.key).length
+    await run((await row(delivered)).id as string, new Date())
+    await run((await row(maybe)).id as string, new Date(), 'uncertain')
+    const rpc = async (args: Record<string, unknown>) => { const r = (await admin.rpc('record_exam_status', { p_user: uid, ...args }).throwOnError()).data as { ok: boolean }; if (!r.ok) throw new Error(JSON.stringify(r)) }
+    const sit = () => rpc({ p_action: 'sat', p_sat_on: day(-1), p_today: day(0) })
+    const claimedAtSit = await claim((await row(atSend)).id as string)   // held by a worker when the sitting is recorded
+    await sit()
+    await processClaimedReminders(transport(), [claimedAtSit], new Date())
+    await syncReminders(uid)
+    check('recording the sitting suppresses waiting reminders, whether the sync or the send found it', (await row(resumes)).status === 'cancelled' && (await row(afterExam)).status === 'cancelled' && (await row(atSend)).cancelled_reason === 'exam_complete', JSON.stringify([await row(resumes), await row(atSend)]))
+    await rpc({ p_action: 'follow_up', p_retake_note: 'again' })
+    await admin.from('profiles').update({ exam_date: newExam }).eq('id', uid).throwOnError()
+    await syncReminders(uid)
+    check('a new date alone resumes nothing: the sitting has not been activated', (await row(resumes)).status === 'cancelled' && (await row(atSend)).status === 'cancelled')
+    await savePrefs(uid, { assessmentReminders: false })
+    await rpc({ p_action: 'activate_retake', p_today: day(0) })
+    await syncReminders(uid)
+    check('activated but opted out: stays suppressed', (await row(resumes)).status === 'cancelled' && (await row(atSend)).status === 'cancelled')
+    // quiet hours covering the present moment: resumed, but held until they end
+    const nowLocal = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date())
+    const plus = (mins: number) => { const [h, m] = nowLocal.split(':').map(Number), t = (h * 60 + m + mins + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` }
+    await savePrefs(uid, { assessmentReminders: true, quietStart: plus(-60), quietEnd: plus(60) })
+    const held2 = await row(resumes), sentBeforeQuiet = sent.length
+    check('after activation and opting in, a mock before the new exam resumes (both ways of suppression)', held2.status === 'pending' && (await row(atSend)).status === 'pending', JSON.stringify([held2, await row(atSend)]))
+    const quietRun = await run(held2.id as string, new Date())
+    check('inside quiet hours the resumed reminder is held, not sent', quietRun.later === 1 && sent.length === sentBeforeQuiet && new Date((await row(resumes)).send_at as string).getTime() > Date.now(), JSON.stringify(quietRun))
+    await savePrefs(uid, { quietStart: '10:00', quietEnd: '10:00' })
+    await run((await row(resumes)).id as string, new Date()); await run((await row(atSend)).id as string, new Date())
+    check('then each resumed reminder is sent once', count(resumes) === 1 && count(atSend) === 1 && (await row(resumes)).status === 'sent')
+    check('a mock on or after the new exam date stays suppressed', (await row(afterExam)).status === 'cancelled' && count(afterExam) === 0, JSON.stringify(await row(afterExam)))
+    await syncReminders(uid)
+    check('a reminder already sent is not sent again', (await row(delivered)).status === 'sent' && count(delivered) === 1 && (await claim((await row(delivered)).id as string)) === null)
+    check('a possibly delivered reminder is not sent again', (await row(maybe)).status === 'uncertain' && count(maybe) === 0 && (await claim((await row(maybe)).id as string)) === null)
+    // a reminder still waiting from before the activation, whose exam then moves on top of it, is refused at send time and not revived
+    await admin.from('reminder_jobs').update({ status: 'pending', cancelled_reason: null }).eq('job_key', afterExam.key).throwOnError()
+    const stopped = await run((await row(afterExam)).id as string, new Date())
+    await syncReminders(uid)
+    check('the same rule holds at send time for a reminder carried over from the earlier sitting', stopped.cancelled === 1 && count(afterExam) === 0 && (await row(afterExam)).status === 'cancelled', JSON.stringify(await row(afterExam)))
+    await sit(); await syncReminders(uid)
+    await rpc({ p_action: 'undo' }); await syncReminders(uid)
+    check('sitting again and undoing it never re-sends', count(resumes) === 1 && (await row(resumes)).status === 'sent' && (await row(maybe)).status === 'uncertain')
+    const gonePast = day(-5), old = await appt(gonePast); await syncReminders(uid)
+    check('a mock of the earlier sitting whose date has passed creates no reminder', ((await admin.from('reminder_jobs').select('id').eq('ref_id', old).throwOnError()).data ?? []).length === 0)
 
     console.log('\nAccount deletion before send')
     a = await appt(d); j = await job('assessment_upcoming', a, `assessment_upcoming:${a}:${d}`)

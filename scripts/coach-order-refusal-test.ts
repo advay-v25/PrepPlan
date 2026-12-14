@@ -30,6 +30,11 @@ async function main() {
   const prop = (to: string) => db.from('coach_proposals').insert({ user_id: s.id, intent: 'move_task', kind: 'move_task', title: 'Move sitting 1', reasoning: 'fixture', origin: 'coach', status: 'pending', target_cycle_id: cycle.id,
     proposed_changes: { version: 3, move: { id: A, title: 'Sitting 1 of two', revision: a0.revision, fromDate: D, toDate: to, startsAt: null, startMinutes: null, minutes: 30, windowed: false } } }).select('id').single().throwOnError()
 
+  // Asked in words, the Coach explains the order instead of offering a move Confirm would refuse.
+  const dayName = new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${D2}T12:00:00Z`))
+  const asked = await s.s.post('/api/coach', { message: `Move this task to ${dayName}`, taskId: A, turnKey: `ord${Date.now()}` })
+  check('the preview names the sitting it must stay before and offers no change', asked.status === 200 && (asked.body.proposals ?? []).length === 0 && /break the order you planned/.test(asked.body.reply) && /Sitting 2 of two/.test(asked.body.reply), JSON.stringify(asked.body).slice(0, 400))
+
   const bad = (await prop(D2)).data!.id as string
   const r = await s.s.post(`/api/coach/proposals/${bad}`, { decision: 'accept' })
   check('confirming a move that puts sitting 1 after sitting 2 is refused (409)', r.status === 409 && r.body.ok === false && r.body.code === 'STALE', JSON.stringify(r.body))

@@ -1,14 +1,12 @@
 /** Coach turns on the REAL schema: replay, resume, atomic allowance, one answer/one proposal set per turn, cleared-mid-turn. Throwaway student, removed by recorded id.
- *  npm run coach:turns:db:test -- --confirm-target=<project-ref> */
-const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict')
-const { Client } = require('pg'); const { parse } = require('dotenv')
-const { configuration } = require('./lib/migrations.cjs')
+ *  npm run coach:turns:db:test:local   (throwaway loopback Postgres)
+ *  npm run coach:turns:db:test -- --confirm-target=<project-ref>   (the confirmed disposable project) */
+const assert = require('node:assert/strict')
+const { Client } = require('pg')
+const { openStage } = require('./lib/stage.cjs')
 
 async function main(args = process.argv.slice(2)) {
-  const root = path.resolve(__dirname, '..'), env = parse(fs.readFileSync(path.join(root, '.env.staging.local')))
-  const cfg = configuration(['--env=staging', '--dry-run'], env)
-  if (!env.E2E_CONFIRMED_DISPOSABLE_PROJECT_REF || env.E2E_CONFIRMED_DISPOSABLE_PROJECT_REF !== cfg.identity) throw Error('Not the user-confirmed disposable project; refusing.')
-  if (!args.includes(`--confirm-target=${cfg.identity}`)) throw Error(`Pass --confirm-target=${cfg.identity}.`)
+  const stage = await openStage(args), cfg = stage.cfg; global.__stage = stage
   setTimeout(() => { console.error('Stopped: deadline reached (fixtures may remain; re-run to clean).'); process.exit(2) }, 120000).unref()
   const mk = () => new Client({ ...cfg.connection, connectionTimeoutMillis: 45000, keepAlive: true, query_timeout: 60000 })
   const a = mk(); await a.connect(); const pool = []; let n = 0
@@ -64,4 +62,4 @@ async function main(args = process.argv.slice(2)) {
   }
   console.log(`${n} passed, 0 failed`)
 }
-main().catch(e => { console.error(e.message ?? e); process.exit(1) })
+main().then(() => global.__stage?.stop()).catch(async e => { console.error('FAILED:', e.message ?? e); await global.__stage?.stop(); process.exit(1) })

@@ -17,10 +17,15 @@ import { coachProposalHref, coachRepairHref } from '../coach/selection'
 import { controlForPaperTask, controlForRecheck } from './assessmentControl'
 import { planRepairCheck } from '../tests/repairCheck'
 import { getCurrentWeekPlanState } from '../planning/currentWeek/service'
+import { loadExamStatus } from '../exam/status'
 
 export async function getCurrentOperatingState(userId: string): Promise<OperatingState> {
   const supabase = await createClient()
   const repo = new OperatingStateRepository(supabase, userId)
+  // Loaders that depend on nothing below are started now and applied further down, in the same order with the same failure handling. Reads are shared
+  // per request, so starting early changes when they run, not what they read. A failure is observed where it is awaited, never unhandled.
+  const early = <T,>(p: Promise<T>) => { p.catch(() => {}); return p }
+  const bridge = early(getTestsBridge(userId)), owedWork = early(listOwedClassWork(userId)), examStatus = early(loadExamStatus(userId))
   const studyWeek = await getStudyWeekContext(userId)
   const nowUtc = new Date().toISOString()
 
@@ -60,6 +65,8 @@ export async function getCurrentOperatingState(userId: string): Promise<Operatin
   // Indicative only: an unregistered candidate has no exact date, but a countdown against the sitting they
   // picked beats showing nothing. Read after profileData resolves since it needs profileData.exam_window_id.
   const examWindow = !profileData?.exam_date ? await repo.getExamWindow((profileData?.exam_window_id as string | null) ?? null) : null
+
+  const classChange = activeCycle ? early(countRecoveryOverlaps(userId).then(async overlaps => ({ overlaps, changeKey: overlaps > 0 ? await latestClassChangeKey(userId) : null }))) : null
 
   // 2. Fetch cycle blocks, then their events if there is an active cycle
   let cycleBlocksData: any[] = []
@@ -248,7 +255,7 @@ export async function getCurrentOperatingState(userId: string): Promise<Operatin
   // 5. Tests/Curriculum truth (papers, capabilities, preparedness, repair names). A failure here is
   // reported as a partial service failure rather than taking Home down.
   try {
-    state = mergeTestsBridge(state, await getTestsBridge(userId))
+    state = mergeTestsBridge(state, await bridge)
   } catch {
     state.integrity.partialServiceFailure = [...state.integrity.partialServiceFailure, 'tests']
   }
@@ -276,19 +283,20 @@ export async function getCurrentOperatingState(userId: string): Promise<Operatin
   }
 
   // Work still overlapping a class or booking after a saved class change stays an open decision until the student reviews it.
-  if (activeCycle) {
+  if (classChange) {
     try {
-      const overlaps = await countRecoveryOverlaps(userId)
-      const changeKey = overlaps > 0 ? await latestClassChangeKey(userId) : null
+      const { overlaps, changeKey } = await classChange
       if (changeKey) state.classRecovery = { overlaps, changeKey }
     } catch { state.integrity.partialServiceFailure = [...state.integrity.partialServiceFailure, 'class changes'] }
   }
 
   // Class follow-up minutes that never received a task stay an open obligation across cycles until they are placed and done.
   try {
-    const owed = await listOwedClassWork(userId)
+    const owed = await owedWork
     if (owed.length) state.classFollowUp = { minutes: owed.reduce((n, o) => n + o.remainingMinutes, 0), items: owed.map(o => ({ title: o.title, remainingMinutes: o.remainingMinutes })) }
   } catch { state.integrity.partialServiceFailure = [...state.integrity.partialServiceFailure, 'class follow-up'] }
+
+  try { const { phase, note } = await examStatus; state.exam = { phase, note } } catch { state.integrity.partialServiceFailure = [...state.integrity.partialServiceFailure, 'exam status'] }
 
   // 6. Compute derived queues via selectors/reducers
   state.attention = computeAttentionQueue(state)

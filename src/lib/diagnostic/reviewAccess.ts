@@ -1,5 +1,6 @@
 import { createClient } from './../supabase/server'
 import { notFound, redirect } from 'next/navigation'
+import { isAdmitted } from '../beta/admission'
 
 /**
  * Checks if the user is authorized to perform reviewer actions (like promoting items or voiding evidence).
@@ -28,7 +29,7 @@ export async function getReviewer(): Promise<{ userId: string } | { userId: null
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { userId: null, signedIn: false }
   if (!user.email_confirmed_at) return { userId: null, signedIn: true }
-  return (await checkIsReviewer(user.id)) ? { userId: user.id } : { userId: null, signedIn: true }
+  return (await checkIsReviewer(user.id)) && (await isAdmitted(user.id)) ? { userId: user.id } : { userId: null, signedIn: true }
 }
 
 export async function requireReviewerPage(path: string) {

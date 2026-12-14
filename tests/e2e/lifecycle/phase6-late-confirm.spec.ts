@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { createStudent } from '../../../scripts/lib/e2eSession'
 import { todayInZone, utcToZonedParts } from '../../../src/lib/planning/studyWeek'
-import { admin, login, noHorizontalOverflow, removeStudent, RUN, wd, zoneAtLocalHour } from './helpers'
+import { admin, login, noHorizontalOverflow, removeStudent, RUN, wd } from './helpers'
+import { studyDayZone, sundayZone } from '../../../scripts/lib/studyDayZone'
 
 /**
  * Phase 6 · confirming a first week. Desktop and 390 px. The database reads its own clock at acceptance; where a journey needs a draft that is already
@@ -16,13 +17,13 @@ const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(
 const nowIn = (zone: string) => { const p = utcToZonedParts(new Date(), zone); return Number(p.time.slice(0, 2)) * 60 + Number(p.time.slice(3, 5)) }
 const intoNextMinute = async () => new Promise(r => setTimeout(r, 60_000 - (Date.now() % 60_000) + 3_000))
 /** The real generator, run as the server runs it, with a planning instant `minutes` ago. */
-const preparedAgo = (userId: string, minutes: number) => JSON.parse(execFileSync('npx', ['tsx', 'scripts/prepare-draft.ts', userId, String(minutes)], { encoding: 'utf8' }).trim().split('\n').at(-1)!) as { draftId: string; revision: number }
+const preparedAgo = (userId: string, minutes: number) => JSON.parse(execFileSync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/prepare-draft.ts', userId, String(minutes)], { encoding: 'utf8' }).trim().split('\n').at(-1)!) as { draftId: string; revision: number }
 const accept = (page: Page) => page.getByRole('button', { name: 'Accept and open Calendar' })
 const rebuild = (page: Page) => page.getByRole('button', { name: 'Rebuild preview' })
 
 type Fixture = { today: string; zone: string }
-async function student(browser: Browser, info: TestInfo, owned: string[], windows: (f: Fixture) => { weekday: number; startTime: string; endTime: string }[]) {
-  const zone = zoneAtLocalHour(10, 14, 11), today = todayInZone(zone)
+async function student(browser: Browser, info: TestInfo, owned: string[], windows: (f: Fixture) => { weekday: number; startTime: string; endTime: string }[], zone = studyDayZone()) {
+  const today = todayInZone(zone)   // every case is about study time left today, which a self-study Sunday never has
   const s = await createStudent(db, `first${RUN}`, { onboard: true, register: id => owned.push(id), onboarding: {
     answersOnly: true, stage: 'starting_fresh', topicExposure: {}, exam: { sittingIndex: 1, registered: false, timezone: zone },
     week: { commitments: [], windows: windows({ today, zone }), maxSessionMinutes: 20 } } })
@@ -43,7 +44,7 @@ async function student(browser: Browser, info: TestInfo, owned: string[], window
     receipts: (await db.from('plan_drafts').select('id, accepted_cycle_id').eq('user_id', s.id).eq('status', 'accepted').throwOnError()).data!,
     status: (await db.from('profiles').select('onboarding_status').eq('id', s.id).single().throwOnError()).data!.onboarding_status as string,
   })
-  const drafts = async () => (await db.from('plan_drafts').select('id, status, revision, cycle_start_date, cycle_end_date, draft_json').eq('user_id', s.id).order('created_at').throwOnError()).data!
+  const drafts = async () => (await db.from('plan_drafts').select('id, status, revision, cycle_start_date, cycle_end_date, created_at, draft_json').eq('user_id', s.id).order('created_at').throwOnError()).data!
   const nothingAccepted = async () => { const w = await written(); expect({ ...w, status: w.status === 'complete' }).toEqual({ cycles: [], blocks: [], activeRoadmaps: [], receipts: [], status: false }) }
   const todays = (d: { draft_json: any }) => (d.draft_json.tasks as { scheduled_date: string; duration_minutes: number }[]).filter(t => t.scheduled_date === today).reduce((n, t) => n + t.duration_minutes, 0)
   const open = async (target: Page = page) => { await login(target, db, s.email, '/onboarding/plan'); await expect(accept(target)).toBeEnabled({ timeout: 60_000 }) }
@@ -65,12 +66,14 @@ async function savedAsShown(t: Awaited<ReturnType<typeof student>>, draftId: str
 }
 /** The whole previewed week as written, once all seven days have arrived (they animate in one after another). */
 const shown = async (page: Page) => { await expect(page.locator('.ob-weekpreview__day').last()).toBeVisible(); return (await page.locator('.ob-weekpreview').textContent())!.replace(/\s+/g, ' ') }
-const run = (name: string, windows: Parameters<typeof student>[3], body: (t: Awaited<ReturnType<typeof student>>, info: TestInfo) => Promise<void>) =>
+const run = (name: string, windows: Parameters<typeof student>[3], body: (t: Awaited<ReturnType<typeof student>>, info: TestInfo) => Promise<void>, own: { zone: () => string | null; skipped: string } | null = null) =>
   test(name, async ({ browser }, info) => {
     local(); test.setTimeout(420_000)
+    const zone = own?.zone() ?? undefined
+    test.skip(!!own && !zone, own?.skipped)
     const owned: string[] = []
     let t: Awaited<ReturnType<typeof student>> | undefined
-    try { t = await student(browser, info, owned, windows); await body(t, info); expect(t.errors).toEqual([]) }
+    try { t = await student(browser, info, owned, windows, zone); await body(t, info); expect(t.errors).toEqual([]) }
     finally { await t?.context.close(); for (const id of owned) await removeStudent(db, id) }
   })
 const todayOnly = (minutesLeft: number) => ({ today, zone }: Fixture) => [{ weekday: wd(today), startTime: '00:00', endTime: clock(nowIn(zone) + minutesLeft) }]
@@ -94,14 +97,52 @@ run('first week · a plan read into the next minute is accepted exactly as shown
   expect(await t.answers()).toEqual(answers)
 })
 
-run('first week · a draft prepared 20 minutes ago that still fits is shown again and accepted', everyDay, async t => {
+const everyDayButToday = ({ today }: Fixture) => [0, 1, 2, 3, 4, 5, 6].filter(weekday => weekday !== wd(today)).map(weekday => ({ weekday, startTime: '00:00', endTime: '23:59' }))
+const ownDay = (day: 'weekday' | 'Sunday') => day === 'Sunday' ? { zone: sundayZone, skipped: 'No time zone is on a Sunday right now; run it at another hour.' } : { zone: () => { try { return studyDayZone() } catch { return null } }, skipped: 'No time zone is on a study day right now; run it at another hour.' }
+
+for (const day of ['weekday', 'Sunday'] as const) {
+  // Nothing is planned for today, so how late it is cannot change whether the old draft fits: it is shown again, it is the only usable draft, and accepting it saves one week.
+  run(`first week · a draft prepared 20 minutes ago that still fits is shown again and accepted (student-local ${day})`, everyDayButToday, async t => {
+    const old = preparedAgo(t.s.id, 20)
+    await t.open()
+    expect(t.todays((await t.drafts())[0]), 'nothing is planned for today').toBe(0)
+    const all = await t.drafts()
+    // An unexpected rebuild is explained by its inputs: when each draft was made, how late it is now, and what today held.
+    expect(all.map(d => [d.id, d.status]), `an unexpected rebuild. Now ${new Date().toISOString()} (${t.zone}, local minute ${nowIn(t.zone)}); drafts ${JSON.stringify(all.map(d => ({ id: d.id, status: d.status, createdAt: d.created_at, todayMinutes: t.todays(d) })))}`).toEqual([[old.draftId, 'ready']])
+    await accept(t.page).click()
+    await t.page.waitForURL(/\/app\/calendar/, { timeout: 40_000 })
+    const saved = await savedAsShown(t, old.draftId)
+    expect(saved.cycles).toHaveLength(1)
+    expect((await t.drafts()).map(d => d.status)).toEqual(['accepted'])
+  }, ownDay(day))
+}
+
+// A draft that put the rest of today's study time to use does not still fit twenty minutes later. The app retires it and builds one new draft; the student can only accept that one.
+run('first week · a draft whose study time today has run out is replaced by one new draft, and accepting it saves one week (student-local weekday)', todayOnly(60), async t => {
+  const old = preparedAgo(t.s.id, 20)
+  expect(t.todays((await t.drafts())[0]), 'the old draft uses today').toBeGreaterThanOrEqual(15)
+  await t.open()
+  const all = await t.drafts()
+  expect(all.map(d => d.status)).toEqual(['superseded', 'ready'])
+  expect(all[0].id).toBe(old.draftId); expect(all[1].id).not.toBe(old.draftId)
+  await t.nothingAccepted()
+  await accept(t.page).click()
+  await t.page.waitForURL(/\/app\/calendar/, { timeout: 40_000 })
+  const saved = await savedAsShown(t, all[1].id)   // one cycle, one Roadmap, one receipt, and exactly the new draft's tasks
+  expect(saved.receipts.some(r => r.id === old.draftId)).toBe(false)
+  expect((await t.drafts()).map(d => d.status)).toEqual(['superseded', 'accepted'])
+}, ownDay('weekday'))
+
+// A student-local Sunday has no study today (the paper day), so there is nothing to run out: the same twenty-minute-old draft is kept.
+run('first week · on a student-local Sunday a draft prepared 20 minutes ago is kept, and accepting it saves one week', todayOnly(60), async t => {
   const old = preparedAgo(t.s.id, 20)
   await t.open()
+  expect(t.todays((await t.drafts())[0]), 'a Sunday holds no study').toBe(0)
   expect((await t.drafts()).map(d => [d.id, d.status])).toEqual([[old.draftId, 'ready']])
   await accept(t.page).click()
   await t.page.waitForURL(/\/app\/calendar/, { timeout: 40_000 })
   await savedAsShown(t, old.draftId)
-})
+}, ownDay('Sunday'))
 
 run('first week · time taken after the preview: refused with nothing saved, explained, rebuilt in the UI and accepted once', todayOnly(120), async t => {
   await t.open()

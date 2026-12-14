@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 /**
  * Phase 4 reviewer journey in a real browser (desktop and 390px), on a REGISTERED SYNTHETIC fixture bank. Nothing here is real inventory, real rights, or a real
  * concept sign-off: the fixture batch's "authority" says it is test-only. SEEDED (by the guarded fixture command): the fixture reviewer account and role, an
@@ -14,6 +15,14 @@ import { acquireBankLock, releaseBankLock } from '../../../scripts/lib/bankLock'
 import { admin, login, noHorizontalOverflow, recorder, RUN, bankCli } from './helpers'
 import { scopedErrors } from './scopedErrors'
 import { getCapacityReport } from '../../../src/lib/tests/capacityReport'
+
+/** A statement as the database owner on the run's loopback stack: the one route by which a content reviewer can be authorised. */
+async function ownerSql(sql: string, params: unknown[]) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '')) throw new Error('Owner SQL runs against the local stack only.')
+  const { connect } = createRequire(path.join(process.cwd(), 'package.json'))('./scripts/db.cjs') as { connect: () => { connect(): Promise<void>; query(q: string, p: unknown[]): Promise<unknown>; end(): Promise<void> } }
+  const c = connect(); await c.connect()
+  try { await c.query(sql, params) } finally { await c.end() }
+}
 
 const db = admin(), rec = recorder(), errors = scopedErrors()
 const S: { file: string; tag: string; rev: string; revEmail: string; reading: string; outcome: string; candidates: string[]; concept: string; conceptName: string } = { file: '', tag: '', rev: '', revEmail: '', reading: '', outcome: '', candidates: [], concept: '', conceptName: '' }
@@ -41,6 +50,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async ({}, info) => {
   const cleanup: { what: string; ok: boolean; error?: string }[] = []
+  try { await ownerSql('delete from public.content_reviewers where user_id = $1', [S.rev]) } catch (e) { cleanup.push({ what: 'reviewer registration', ok: false, error: (e as Error).message }) }
   try { await db.from('concept_signoffs').delete().eq('concept_id', S.concept); await db.from('user_roles').delete().eq('user_id', S.rev); await db.from('item_review_decisions').delete().eq('reviewer_id', S.rev) } catch { /* the destroy below reports what remains */ }
   try { execFileSync('node', bankCli('destroy', [`--file=${S.file}`]), { stdio: 'inherit' }); cleanup.push({ what: 'fixture bank', ok: true }) } catch (e) { cleanup.push({ what: 'fixture bank', ok: false, error: (e as Error).message }) }
   { const r = await db.auth.admin.deleteUser(S.rev); cleanup.push({ what: `reviewer ${S.rev}`, ok: !r.error, error: r.error?.message }) }
@@ -126,6 +136,15 @@ test('family, level and approval in the UI; capacity refreshes by exactly one ro
     const d = (await db.from('item_review_decisions').select('reviewer_id, decision, item_version').eq('item_id', S.candidates[0])).data!
     expect(d).toEqual([{ reviewer_id: S.rev, decision: 'approve', item_version: 1 }])
   })
+  await rec.api('the reviewer role alone puts nothing in front of students: no approved routine item is counted yet', async () => {
+    const unregistered = await row(S.outcome)
+    expect(unregistered.approvedRoutine).toBe(before.approvedRoutine)
+    expect((await db.from('student_eligible_items').select('id').eq('id', S.candidates[0])).data).toEqual([])
+  })
+  await page.goto('/app/tests/review?state=reviewed')
+  await expect(page.getByText('Not available to students').first()).toBeVisible()
+  // The database owner authorises this reviewer, which only SQL can do (a fixture reviewer: it can clear fixture questions only).
+  await ownerSql("insert into public.content_reviewers (user_id, kind, attestation) values ($1,'test_fixture','browser fixture reviewer')", [S.rev])
   await rec.api('capacity refreshed: one more approved routine item and one more confirmed family for that outcome, nothing double counted', async () => {
     const after = await row(S.outcome)
     expect(after.approvedRoutine).toBe(before.approvedRoutine + 1); expect(after.familiesRoutine).toBe(before.familiesRoutine + 1); expect(after.raw).toBe(before.raw - 1)

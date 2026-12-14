@@ -148,6 +148,8 @@ export function allocateDay(input: {
   revisionShare?: number
   /** Routine recall fills spare room after new study in a regular first-pass proposal. */
   revisionAfterNewStudy?: boolean
+  /** Owed class sittings (minutes) that come before routine revision: revision then takes only what is left after new study and these. */
+  heldForClassWork?: number[]
   /** Why each revision reading was chosen, by reading id, carried into the task's rationale. */
   revisionEntries?: Map<string, QueueEntry>
   /** Set when a mock is coming and this week leads up to it. */
@@ -220,10 +222,21 @@ export function allocateDay(input: {
     let budget = Math.floor(room() * share)
     for (const mod of input.revisionTargets ?? []) budget -= addRevision(mod, budget)
   }
-  if (!input.revisionAfterNewStudy) placeRevision(input.revisionShare ?? TARGETED_REVISION_DAILY_SHARE)
+  const held = input.heldForClassWork ?? []
+  if (!input.revisionAfterNewStudy && !held.length) placeRevision(input.revisionShare ?? TARGETED_REVISION_DAILY_SHARE)
+  /** Takes each held sitting out of the largest opening, as the owed-work packer does. */
+  const holdClassWork = () => {
+    for (const m of [...held].sort((a, b) => b - a)) {
+      if (!gaps) { remainingMinutes = Math.max(0, remainingMinutes - m); continue }
+      const size = (g: Gap) => g.end - g.start
+      const i = gaps.reduce((best, g, j) => size(g) > size(gaps![best]) ? j : best, 0)
+      if (gaps[i] && size(gaps[i]) >= m) gaps = gaps.map((g, j) => j === i ? { start: g.start + m, end: g.end } : g).filter(g => size(g) > 0)
+    }
+  }
 
   if (input.phase === 'final') {
     // No new content in final (spec §4), but covered material can still be revised.
+    holdClassWork()
     for (const mod of input.pendingModules) if (isRevisionModule(mod)) addRevision(mod, room())
     return finish()
   }
@@ -261,7 +274,8 @@ export function allocateDay(input: {
     newContentUnits += minutes / input.minutesPerEffortUnit
   }
 
-  if (input.revisionAfterNewStudy) placeRevision(1)
+  holdClassWork()
+  if (input.revisionAfterNewStudy || held.length) placeRevision(1)
   return finish()
 }
 
@@ -345,7 +359,7 @@ export async function buildWeekPlan(userId: string, week: StudyWeek): Promise<Da
 export type Reservation = { byDate: Record<string, number>; gapsAfterContinuations?: Record<string, Gap[]>; studyMinutes: number; repairThreadIds: string[]; /** Readings whose revision is continuing into this week. */ revisionReadingIds?: string[] }
 
 export async function buildWeekPlanWithPaper(
-  userId: string, week: StudyWeek, opts: { closingCycleId?: string; closingAnswers?: ClosingAnswers; reserved?: Reservation; now?: Date; /** Study time starts no earlier than this (the first week's review buffer). `now` still decides the date. */ notBefore?: Date; lighter?: boolean; /** A recovery path that protects core coverage: revision waits while carried work clears. */ deferRevision?: boolean; /** The Roadmap's mock recommendation; when it adds a mock the week is assessment-led. */ mock?: MockTransition | null; /** What is left of the student's added windows after carried work. */ mockWindows?: ExtraWindow[]; /** Every added window: reserved for what was put in it, so nothing else is generated into that time. */ blockedWindows?: ExtraWindow[]; /** Offer leftover window time to eligible new work. */ fillLeftover?: boolean; roadmap?: NonNullable<Awaited<ReturnType<typeof getActiveRoadmap>>> } = {}
+  userId: string, week: StudyWeek, opts: { closingCycleId?: string; closingAnswers?: ClosingAnswers; reserved?: Reservation; now?: Date; /** Study time starts no earlier than this (the first week's review buffer). `now` still decides the date. */ notBefore?: Date; lighter?: boolean; /** A recovery path that protects core coverage: revision waits while carried work clears. */ deferRevision?: boolean; /** The Roadmap's mock recommendation; when it adds a mock the week is assessment-led. */ mock?: MockTransition | null; /** What is left of the student's added windows after carried work. */ mockWindows?: ExtraWindow[]; /** Every added window: reserved for what was put in it, so nothing else is generated into that time. */ blockedWindows?: ExtraWindow[]; /** Offer leftover window time to eligible new work. */ fillLeftover?: boolean; /** Owed class sittings by date, set aside before routine revision. */ heldForClassWork?: Record<string, number[]>; roadmap?: NonNullable<Awaited<ReturnType<typeof getActiveRoadmap>>> } = {}
 ): Promise<WeekPlanResult> {
   const admin = createAdminClient()
   const now = opts.now ?? new Date()
@@ -501,7 +515,7 @@ export async function buildWeekPlanWithPaper(
       revisionTargets: targetPool, maxRevisionTasks: revisionTasksLeft, mockDate,
       revisionShare: phase === 'first_pass' && firstPassLeft ? undefined : 1, revisionEntries,
       revisionAfterNewStudy: phase === 'first_pass' && firstPassLeft && !opts.lighter,
-      newContentCapUnits: weekEffortBudget, gaps,
+      newContentCapUnits: weekEffortBudget, gaps, heldForClassWork: opts.heldForClassWork?.[date],
     })
     day.date = date
     day.weekday = weekday

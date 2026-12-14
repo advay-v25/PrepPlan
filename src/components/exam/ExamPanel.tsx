@@ -97,12 +97,12 @@ export function ExamPanel({ status }: { status: ExamStatus }) {
     <section aria-labelledby="exam-h" data-exam-phase={status.phase}>
       <h2 id="exam-h">{status.phase === 'awaiting_status' ? 'Did you sit the exam?' : 'Your exam'}</h2>
       <p>{status.note}</p>
-      {status.phase === 'awaiting_status' && <p className="muted">PrepPlan cannot tell from a date or a window ending, so it asks. Study prompts continue until you answer.</p>}
+      {status.phase === 'awaiting_status' && <p className="muted">PrepPlan cannot tell from a date or a window ending, so it asks. Nothing is marked for you, and your plan and history stay as they are until you answer.</p>}
       {asks && (<>
         <label htmlFor="exam-sat-on">The day you sat it</label>{' '}
         <input id="exam-sat-on" type="date" className="ob-input" max={status.today} value={satOn} onChange={e => setSatOn(e.target.value)} />{' '}
         <button type="button" className="primary-button" disabled={busy !== null || !satOn} onClick={() => send('sat', { action: 'sat', satOn }, 'Recorded. Study prompts are paused and your history is kept.')}>{busy === 'sat' ? 'Saving…' : 'I sat the exam'}</button>
-        {status.phase === 'awaiting_status' && <> <Link className="secondary-button" href={EDIT_EXAM}>I have not sat it: change my exam date</Link></>}
+        {status.phase === 'awaiting_status' && <> <Link className="secondary-button" href={EDIT_EXAM}>I deferred or missed it: choose a new date</Link></>}
       </>)}
       {!asks && <p className="muted">When your exam day has come and gone, an &ldquo;I sat the exam&rdquo; button appears here.</p>}
       {msg && <p role="status">{msg}</p>}{err && <p role="alert" className="review-error">{err}</p>}

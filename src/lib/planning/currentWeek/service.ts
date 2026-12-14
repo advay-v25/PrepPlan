@@ -2,6 +2,7 @@ import { createAdminClient } from '../../supabase/admin'
 import { getActiveRoadmap } from '../../curriculum/roadmapService'
 import { buildWeekPlanWithPaper, loadPlacementContext } from '../pulse/generateWeek'
 import { weekForDate } from '../schedule'
+import { fitFrom } from '../pulse/firstCycle'
 import { cycleAcceptedBy } from '../cycleProvenance'
 import { todayInZone, weekdayOf, type StudyWeek } from '../studyWeek'
 import { getClassLogContext } from '../classlog/service'
@@ -129,7 +130,7 @@ async function build(userId: string, cycle: Cycle, hash: string, now: Date): Pro
   const roadmap = await getActiveRoadmap(userId)
   if (!roadmap) throw new Error('There is no roadmap to plan from.')
   // The hash was taken BEFORE planning: an edit that lands while this runs makes the draft stale at birth, and acceptance refuses it.
-  const plan = await buildWeekPlanWithPaper(userId, week, { now })
+  const plan = await buildWeekPlanWithPaper(userId, week, { now, notBefore: fitFrom(now) })
   const { count: existingPaper } = await admin.from('plan_blocks').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('cycle_id', cycle.id).eq('task_type', 'diagnostic').is('cancelled_at', null)
   const days = plan.days
     .filter(d => d.date >= today && d.date >= cycle.starts_at_local && d.date <= cycle.ends_at_local)

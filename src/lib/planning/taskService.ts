@@ -1,4 +1,5 @@
 import { createAdminClient } from '../supabase/admin'
+import { onceMoreOnDeadlock } from '../supabase/deadlock'
 import { createClient } from '../supabase/server'
 import { executeTaskCommand, ExecutionCommandError, RevisionMismatchError, type ExecutionInput } from './executionCommand'
 import { taskScopeCommand } from './taskScopeCommands'
@@ -385,9 +386,9 @@ export async function deleteTask(userId: string, taskId: string, expectedRevisio
   // A continuation carries the lineage of earlier weeks, so it is removed from the plan rather than erased:
   // the earlier occurrence must never look like the only record, and the history stays explainable.
   if ((task as any).continued_from_task_id) {
-    const { data, error } = await createAdminClient().from('plan_blocks')
+    const { data, error } = await onceMoreOnDeadlock(() => createAdminClient().from('plan_blocks')
       .update({ cancelled_at: new Date().toISOString() })
-      .eq('id', taskId).eq('user_id', userId).eq('revision', expectedRevision).select(SELECT).maybeSingle()
+      .eq('id', taskId).eq('user_id', userId).eq('revision', expectedRevision).select(SELECT).maybeSingle())
     if (error) throw new Error(error.message)
     if (!data) throw new RevisionMismatchError(await loadTask(userId, taskId))
     await recordEvent(userId, taskId, 'cancelled', { reason: 'removed_from_plan' }, snapshot(task))
@@ -408,9 +409,9 @@ export async function deleteTask(userId: string, taskId: string, expectedRevisio
     executed_at: new Date().toISOString(),
   })
 
-  const { error } = await admin
+  const { error } = await onceMoreOnDeadlock(() => admin
     .from('plan_blocks').delete()
-    .eq('id', taskId).eq('user_id', userId).eq('revision', expectedRevision)
+    .eq('id', taskId).eq('user_id', userId).eq('revision', expectedRevision))
   if (error) throw new Error(error.message)
 
   return { deleted: true, cancelled: false as const, task }
@@ -440,7 +441,7 @@ export async function undoLast(userId: string, taskId: string) {
   const task = await loadTask(userId, taskId)
   if (!task) throw new Error('Task not found')
 
-  const { data, error } = await admin
+  const { data, error } = await onceMoreOnDeadlock(() => admin
     .from('plan_blocks')
     .update({
       local_date: previous.local_date ?? null,
@@ -452,7 +453,7 @@ export async function undoLast(userId: string, taskId: string) {
       execution: previous.execution ?? task.execution,
     })
     .eq('id', taskId).eq('user_id', userId)
-    .select(SELECT).maybeSingle()
+    .select(SELECT).maybeSingle())
 
   if (error) throw new Error(error.message)
   // Name the exact event undone, so reported time reverses precisely that report (and an undo of an undo restores it).

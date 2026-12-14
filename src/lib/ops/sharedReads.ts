@@ -10,7 +10,7 @@ import { readAll } from '../supabase/readAll'
  * The student's own profile row, read once per server request with every column a page's loaders ask for. Read-only display paths use this instead of each
  * selecting its own columns (a Home render used to read `profiles` six times). Write paths and anything that must see its own write keep their own fresh read.
  */
-const PROFILE_COLUMNS = 'id, onboarding_status, display_name, exam_date, registered, exam_window_id, exam_year, exam_sitting, timezone, class_pattern, week_availability_mode, reminder_at, prep_mode, study_mode, classes_completed_at, stage, mock_date, mock_kind, mock_label, mock_start_time, mock_duration_minutes, entry_reported_at'
+const PROFILE_COLUMNS = 'id, onboarding_status, display_name, exam_date, registered, exam_window_id, exam_year, exam_sitting, timezone, class_pattern, week_availability_mode, reminder_at, prep_mode, study_mode, classes_completed_at, stage, mock_date, mock_kind, mock_label, mock_start_time, mock_duration_minutes, entry_reported_at, max_session_minutes'
 export const profileRow = perRequest(async (userId: string) =>
   (await createAdminClient().from('profiles').select(PROFILE_COLUMNS).eq('id', userId).maybeSingle().throwOnError()).data as Record<string, any> | null, id => id)
 

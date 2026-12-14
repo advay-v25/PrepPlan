@@ -42,6 +42,7 @@ export default function PrivacyPage() {
           <li>A one-way record that a deletion happened (a hash and a time, never who).</li>
           <li>Backups kept by the database provider, which age out on the provider&rsquo;s schedule; we do not restore a deleted account from them.</li>
           <li>Reviewer decisions about question content are PrepPlan content, not student data.</li>
+          <li>If you reviewed question content for us, deleting your account removes your access, but your decisions and the record that authorised you (including how it names you) are kept to show who approved each question.</li>
         </ul>
 
         <h2>Retention</h2>

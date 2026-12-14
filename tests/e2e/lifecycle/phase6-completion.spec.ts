@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import { createStudent, FRESH_STUDENT_ONBOARDING } from '../../../scripts/lib/e2eSession'
-import { admin, login, noHorizontalOverflow, RUN, addDays, wd } from './helpers'
+import { admin, login, noHorizontalOverflow, RUN, addDays, wd, saveSetup } from './helpers'
 import { scopedErrors } from './scopedErrors'
 import { todayInZone, zonedTimeToUtc } from '../../../src/lib/planning/studyWeek'
 
@@ -20,7 +20,7 @@ test('Settings: committed impact-read failure remains visible; reload shows the 
   const version = async () => (await db.from('profiles').select('onboarding_context_version').eq('id', s.id).single()).data!.onboarding_context_version
   const before = await version()
   await page.route('**/api/onboarding/week', async r => {
-    if (r.request().method() !== 'POST') return r.continue()
+    if (r.request().method() !== 'POST' || r.request().postDataJSON()?.preview) return r.continue()
     const res = await r.fetch({timeout:90_000}), body = await res.json()
     expect(body.ok).toBe(true)
     await r.fulfill({ response: res, json: { ...body, impact: { unavailable: true } } })
@@ -33,7 +33,7 @@ test('Settings: committed impact-read failure remains visible; reload shows the 
   await page.getByRole('button', { name: 'Reload saved setup' }).click()
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
   // The response is lost after a real successful commit. No repeated write is claimed to be a new save.
-  await page.route('**/api/onboarding/week', async r => { if (r.request().method() === 'POST') { await r.fetch({timeout:90_000}); await r.abort('failed') } else await r.continue() })
+  await page.route('**/api/onboarding/week', async r => { if (r.request().method() === 'POST' && !r.request().postDataJSON()?.preview) { await r.fetch({timeout:90_000}); await r.abort('failed') } else await r.continue() })
   await se.expecting([{ label: 'lost setup response after commit', url: /\/api\/onboarding\/week$/, failed: true, min: 1, max: 1 }], async () => {
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByRole('alert').filter({ hasText: 'not confirmed whether this saved' })).toBeVisible()
@@ -168,10 +168,16 @@ test('Account: failed deletion is retryable; a lost successful response never re
   await page.route('**/api/account/delete', async r => { const res = await r.fetch({timeout:90_000}); expect(res.ok()).toBe(true); await r.abort('failed') })
   await se.expecting([{ label: 'lost successful deletion response', url: /\/api\/account\/delete$/, failed: true, min: 1, max: 1 }], async () => {
     await page.getByRole('button', { name: 'Delete my account', exact: true }).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'not confirmed whether your account was deleted' })).toBeVisible()
-    await expect(page.getByRole('alert').filter({ hasText: 'not confirmed whether your account was deleted' })).toContainText('A failed sign-in alone does not prove deletion.')
+    await expect(page.getByRole('alert').filter({ hasText: 'couldn’t confirm whether your account was deleted' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: 'couldn’t confirm whether your account was deleted' })).toContainText('A failed sign-in alone does not prove deletion.')
   })
   expect((await db.auth.admin.getUserById(s.id)).data.user).toBeNull()
+  // Trying again after the lost answer changes nothing and still claims nothing it cannot know.
+  await page.unroute('**/api/account/delete')
+  await se.expecting([{ label: 'retry after the account is gone', url: /\/api\/account\/delete$/, statuses: [401], min: 1, max: 1 }], async () => {
+    await page.getByRole('button', { name: 'Delete my account', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'no longer signed in' })).toContainText('We couldn’t confirm whether your account was deleted.')
+  })
   for(const table of ['flashcard_commands','flashcard_draft_requests','mock_reports','mock_report_commands']) expect((await db.from(table).select('user_id',{count:'exact',head:true}).eq('user_id',s.id).throwOnError()).count).toBe(0)
   await noHorizontalOverflow(page)
   records.push({ case: 'delete failure and lost response', simulated: '503 before write; dropped response after actual deletion', driven: 'dialog confirmation and retry', accountActuallyDeleted: true })
@@ -215,13 +221,7 @@ test('Settings app-wide: midway coverage, uncertainty, sitting limit and booked 
   const s = await createStudent(db, `p6m${RUN}`, { onboard: true, onboarding: { ...FRESH_STUDENT_ONBOARDING, stage:'first_pass_underway', topicExposure:Object.fromEntries(topicIds.map(id=>[id,'recent'])), positionExtra:{uncertainty:{[topicIds[0]]:{level:'few',lmIds:[]},[topicIds[1]]:{level:'most',lmIds:[]}}} }, register: id => owned.push(id) })
   const work = async () => (await db.from('plan_blocks').select('id,execution,revision,local_date,duration_minutes').eq('user_id',s.id).order('id').throwOnError()).data
   const before = await work()
-  const save = async () => {
-    await page.getByRole('button', { name:'Save', exact:true }).click()
-    const next = page.getByRole('button',{name:'Continue',exact:true})
-    await expect(page.getByRole('heading',{name:'Your setup',exact:true}).or(next)).toBeVisible()
-    if(await next.count()) await next.click()
-    await expect(page).toHaveURL(/\/app\/settings$/)
-  }
+  const save = () => saveSetup(page, () => page.waitForURL(/\/app\/settings$/))
   await login(page,db,s.email,'/onboarding/position?returnTo=%2Fapp%2Fsettings')
   await page.getByRole('button',{name:'Some subjects covered',exact:true}).click()
   const topic=(id:string)=>page.locator('.ob-topiccard').filter({has:page.locator(`[id="topic-${id}"]`)})
@@ -235,7 +235,13 @@ test('Settings app-wide: midway coverage, uncertainty, sitting limit and booked 
   expect((await db.from('user_entry_uncertainty').select('level').eq('user_id',s.id)).data?.map(x=>x.level).sort()).toEqual(['few','most'])
   await page.goto('/app/curriculum'); await expect(page.getByLabel('Where you are')).toContainText('recorded as covered')
   await page.goto('/onboarding/week?returnTo=%2Fapp%2Fsettings')
-  await page.getByRole('button',{name:'30 min',exact:true}).click(); await save()
+  await page.getByRole('button',{name:'30 min',exact:true}).click()
+  // A lower sitting limit is shown before it is saved: the longer accepted sessions are named and stay as they are.
+  await page.getByRole('button',{name:'Save',exact:true}).click()
+  await expect(page.getByText(/accepted sessions? (is|are) longer than 30 minutes/)).toBeVisible()
+  expect((await db.from('profiles').select('max_session_minutes').eq('id',s.id).single()).data?.max_session_minutes).toBe(45)
+  await noHorizontalOverflow(page)
+  await page.getByRole('button',{name:'Save changes',exact:true}).click(); await page.waitForURL(/\/app\/settings$/)
   expect((await db.from('profiles').select('max_session_minutes').eq('id',s.id).single()).data?.max_session_minutes).toBe(30)
   await expect(page.locator('.settings-section').filter({has:page.getByRole('heading',{name:'Study time',exact:true})})).toContainText('sittings up to 30 min')
   await page.goto('/onboarding/exam?returnTo=%2Fapp%2Fsettings')

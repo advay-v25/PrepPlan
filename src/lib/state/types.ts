@@ -29,6 +29,8 @@ export interface OperatingState {
   nextAction: ActionableDecision | null
   /** Today's, overdue and unplaced work of the current cycle. Optional so older constructors of a state still type-check. */
   work?: WorkModel
+  /** Where the student is relative to the exam. Absent when it could not be read. */
+  exam?: { phase: import('../exam/finalStretch').ExamPhase; note: string }
   /** The week's assessment, with availability kept apart from its due day. */
   assessment?: AssessmentSummary
   /** For a cycle with nothing planned: the canonical state of planning it (add study times, review a plan, stale, accepted, empty on purpose, ...). Absent when the week has planned work. */
@@ -224,7 +226,7 @@ export interface AttentionItem {
 
 export interface ActionableDecision extends ActionableEntity {
   actionLabel?: string
-  code: 'recover_activation' | 'resolve_conflict' | 'resume_task' | 'complete_logs' | 'take_paper' | 'review_scored_paper' | 'review_repair' | 'start_timed_task' | 'start_preferred_task' | 'review_draft' | 'place_task' | 'complete_closure' | 'add_availability' | 'confirm_coverage' | 'repair_check' | 'review_current_week' | 'class_followup_owed' | 'honest_empty'
+  code: 'recover_activation' | 'resolve_conflict' | 'resume_task' | 'complete_logs' | 'take_paper' | 'review_scored_paper' | 'review_repair' | 'start_timed_task' | 'start_preferred_task' | 'review_draft' | 'place_task' | 'complete_closure' | 'add_availability' | 'confirm_coverage' | 'repair_check' | 'review_current_week' | 'class_followup_owed' | 'honest_empty' | 'exam_sat' | 'exam_day' | 'confirm_exam'
   title: string
   rationale: string
   scope: string

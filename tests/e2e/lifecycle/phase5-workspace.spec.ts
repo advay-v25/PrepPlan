@@ -110,11 +110,11 @@ test('2 midway: reported coverage on three subjects, filters expose them, return
     expect(S.covered.map((r: any) => r.topic_id).length).toBe(new Set(S.covered.map((r: any) => r.topic_id)).size)   // three DIFFERENT subjects
     await noHorizontalOverflow(page)
   })
-  await rec.browser('a failed coverage save keeps the choice on screen, says it was not saved, and Try again saves it once', () => se.expecting([{ label: 'the injected coverage save failure', url: /\/api\/curriculum\/coverage$/, failed: true, min: 1, max: 2 }], async () => {
+  await rec.browser('a coverage save with no reply keeps the choice on screen, says it is unconfirmed, and Try again saves it once', () => se.expecting([{ label: 'the injected coverage save failure', url: /\/api\/curriculum\/coverage$/, failed: true, min: 1, max: 2 }], async () => {
     const r = S.other; await page.goto(`/app/curriculum/${r.topic_id}/${r.id}`)
     await page.route('**/api/curriculum/coverage', route => route.abort('failed'))
     await page.getByRole('radiogroup', { name: /What have you covered of/ }).getByLabel('Partly covered', { exact: true }).check()
-    await expect(page.getByRole('alert').filter({ hasText: /not saved/i })).toBeVisible(); await expect(page.getByLabel('Partly covered', { exact: true })).toBeChecked()
+    await expect(page.getByRole('alert').filter({ hasText: /Could not confirm that this saved/ })).toBeVisible(); await expect(page.getByLabel('Partly covered', { exact: true })).toBeChecked()
     expect(((await db.from('user_module_state').select('lm_id').eq('user_id', S.id).eq('lm_id', r.id)).data ?? []).length).toBe(0)
     await page.unroute('**/api/curriculum/coverage'); await page.getByRole('button', { name: 'Try again' }).first().click()
     await expect.poll(async () => (await db.from('user_module_state').select('coverage_state').eq('user_id', S.id).eq('lm_id', r.id).maybeSingle()).data?.coverage_state, { timeout: 15_000 }).toBe('taught')

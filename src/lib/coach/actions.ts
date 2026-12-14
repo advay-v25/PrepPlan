@@ -74,7 +74,7 @@ export type CoachSituation = {
   /** The Roadmap's recommendation for when mocks should start. Context and a link only: the Roadmap owns the judgment and Weekly Review owns the change. */
   mockTransition?: { headline: string; verdict: string; why: string[]; gaps: string[]; addsMock: boolean; costOfWaiting: string | null } | null
   /** The one catch-up and recovery status Home, Calendar and the Roadmap show. Context and a link only: Weekly Review owns the decision. */
-  recovery?: { level: string; headline: string; why: string[]; owedHours: number; weeksToClear: number | null; chosen: string | null; paths: string[]; tradeoff?: string | null } | null
+  recovery?: { level: string; headline: string; why: string[]; owedHours: number; weeksToClear: number | null; chosen: string | null; paths: string[]; tradeoff?: string | null; finalWeek?: boolean } | null
   lastMock?: { title: string; date: string; reportedResult: string | null; notes: string | null; href: string | null } | null
   checkpoint?: { title: string; date: string; href: string; choiceUnresolved: boolean; appointments?: number; rehearsal?: { state: string; rehearsalId: string | null; reasons: string[] } | null } | null
   /** The shared revision rotation, as Curriculum shows it. Context and links only: the Coach never schedules or dates revision itself. */
@@ -113,8 +113,11 @@ export function assessmentAdvice(s: Pick<CoachSituation, 'paper' | 'paperDetail'
 const MAX_DEFER = 6
 const endClock = (start: number, minutes: number) => clock(start + minutes)
 
+/** On exam day, or once the date has passed, a "what should I do" question gets the shared next step and nothing to study. */
+export const examHold = (s: Pick<CoachSituation, 'intent' | 'homeNext'>) => ['today', 'next', 'lighter', 'day_was_bad', 'free', 'struggling', 'redo'].includes(s.intent) && ['confirm_exam', 'exam_day'].includes(s.homeNext?.code ?? '')
+
 export function planProposals(s: CoachSituation): { proposals: Proposal[]; notes: string[] } {
-  if (s.examSat) return { proposals: [], notes: [] }
+  if (s.examSat || examHold(s)) return { proposals: [], notes: [] }
   const proposals: Proposal[] = []
   const notes: string[] = []
   if (s.preparation) notes.push('Thanks, that helps me plan. I have not changed your coverage, revision status or calendar from what you said here; if it should be recorded, update it where you reported your position and PrepPlan re-plans from there. What you report is your own account, not test evidence.')
@@ -174,10 +177,11 @@ export function planProposals(s: CoachSituation): { proposals: Proposal[]; notes
   }
   if (s.intent === 'availability') notes.push('Change your availability in your setup, and you return here afterwards. PrepPlan then re-plans what is still ahead; work you already did stays as it is. I cannot change your hours for you.')
   const rc = s.recovery
-  if (rc && rc.level !== 'on_track' && ['lighter', 'next', 'day_was_bad', 'mock'].includes(s.intent)) notes.push(`Catch-up status: ${rc.headline}. ${rc.why[0]} About ${rc.owedHours} h to catch up${rc.weeksToClear !== null ? `, which fits your usable time by week ${rc.weeksToClear || 1}` : ''}. ${rc.why.slice(1).find(w => w.startsWith('Your usable study time')) ?? ''}${rc.tradeoff ? ` ${rc.tradeoff}` : ''}${rc.level === 'recovery_offered' ? ` Recovery paths on offer: ${rc.paths.join('; ')}. You choose in Weekly Review.` : ''}${rc.chosen ? ' You chose this path in your last review.' : ''} Nothing changes until you accept a proposal.`)
+  if (rc && rc.finalWeek && rc.level !== 'on_track' && ['lighter', 'next', 'day_was_bad', 'mock'].includes(s.intent)) notes.push(`Catch-up status: ${rc.headline}. ${rc.why.join(' ')}`)
+  else if (rc && rc.level !== 'on_track' && ['lighter', 'next', 'day_was_bad', 'mock'].includes(s.intent)) notes.push(`Catch-up status: ${rc.headline}. ${rc.why[0]} About ${rc.owedHours} h to catch up${rc.weeksToClear !== null ? `, which fits your usable time by week ${rc.weeksToClear || 1}` : ''}. ${rc.why.slice(1).find(w => w.startsWith('Your usable study time')) ?? ''}${rc.tradeoff ? ` ${rc.tradeoff}` : ''}${rc.level === 'recovery_offered' ? ` Recovery paths on offer: ${rc.paths.join('; ')}. You choose in Weekly Review.` : ''}${rc.chosen ? ' You chose this path in your last review.' : ''} Nothing changes until you accept a proposal.`)
   if (s.intent === 'lighter') {
     notes.push(s.adaptation
-      ? `${s.adaptation.headline}${s.adaptation.lighter ? ' You asked for a lighter draft.' : ''}${s.adaptation.waiting ? ` ${s.adaptation.waiting} reading${s.adaptation.waiting === 1 ? '' : 's'} wait for a later week and stay due.` : ''} This is a planning decision from your weekly review, not a judgement of what you understand.`
+      ? `${s.adaptation.headline}${s.adaptation.lighter ? ' You asked for a lighter draft.' : ''}${s.adaptation.waiting && !s.recovery?.finalWeek ? ` ${s.adaptation.waiting} reading${s.adaptation.waiting === 1 ? '' : 's'} wait for a later week and stay due.` : ''} This is a planning decision from your weekly review, not a judgement of what you understand.`
       : 'I cannot find a recorded weekly review that made this week lighter. If the week looks smaller, it may simply be what is left to plan; open Calendar to see it.')
   }
   if (s.intent === 'result') {
@@ -214,7 +218,7 @@ export function planProposals(s: CoachSituation): { proposals: Proposal[]; notes
 /** Links carry no change; they simply take the student to the place the answer lives. */
 export function planLinks(s: CoachSituation): CoachLink[] {
   const links: CoachLink[] = []
-  if (s.examSat) return [{ label: 'Open the exam page', href: '/app/exam' }]
+  if (s.examSat || examHold(s)) return [{ label: 'Open the exam page', href: '/app/exam' }]
   if (s.preparation && s.intent === 'next') return [{ label: 'Update where you are in the syllabus', href: POSITION_EDITOR_HREF }, { label: 'See your revision plan', href: '/app/curriculum?view=readiness' }, { label: 'Open the week', href: '/app/calendar' }]
   const task = s.nextTask
   const taskLink = task ? { label: `Open “${task.title}”`, href: calendarTaskHref(task.id, task.date) } : null
@@ -265,6 +269,7 @@ export function planLinks(s: CoachSituation): CoachLink[] {
  */
 export function deterministicReply(s: CoachSituation, band: string, notes: string[], proposals: Proposal[]): string {
   if (s.examSat) return `You told us you sat the exam on ${s.examSat}, so I have paused study suggestions and changed nothing in your plan. If you would like a result noted or a retake plan, that is on the exam page.`
+  if (examHold(s)) return `Your top step right now, the same one Home shows, is “${s.homeNext!.title}”. ${s.homeNext!.rationale}`
   const parts: string[] = []
   // A statement about where preparation stands is acknowledged FIRST, in its own words, before any planning content.
   if (s.preparation && notes[0]?.startsWith('Thanks, that helps me plan')) { parts.push(notes[0]); notes = notes.slice(1) }
@@ -293,7 +298,7 @@ export function deterministicReply(s: CoachSituation, band: string, notes: strin
   }
   if (s.checkpoint) parts.push(`Your ${s.checkpoint.title} is on ${s.checkpoint.date}.${s.checkpoint.choiceUnresolved ? ' You have not yet decided how it fits with your weekly paper; that choice is in Calendar.' : ''} Anything you report about a mock stays your own report, not test evidence.`)
   if (s.adaptation && (s.intent === 'next' || s.intent === 'free')) {
-    parts.push(`This week’s size: ${s.adaptation.headline}${s.adaptation.lighter ? ' You asked for a lighter draft.' : ''}${s.adaptation.optionalMinutes ? ` About ${s.adaptation.optionalMinutes} minutes are optional extra.` : ''}${s.adaptation.waiting ? ` ${s.adaptation.waiting} reading${s.adaptation.waiting === 1 ? '' : 's'} wait for a later week and stay due.` : ''} This is a planning assumption, not a judgement of what you understand.`)
+    parts.push(`This week’s size: ${s.adaptation.headline}${s.adaptation.lighter ? ' You asked for a lighter draft.' : ''}${s.adaptation.optionalMinutes ? ` About ${s.adaptation.optionalMinutes} minutes are optional extra.` : ''}${s.adaptation.waiting && !s.recovery?.finalWeek ? ` ${s.adaptation.waiting} reading${s.adaptation.waiting === 1 ? '' : 's'} wait for a later week and stay due.` : ''} This is a planning assumption, not a judgement of what you understand.`)
   }
   if (s.revision && s.revision.eligible > 0 && (s.intent === 'next' || s.intent === 'free')) {
     const n = s.revision.next[0]

@@ -3,6 +3,11 @@ import { createClient } from '../../../../lib/supabase/server'
 import { todayInZone } from '../../../../lib/planning/studyWeek'
 import { requireApplicationAccess } from '../../../../lib/auth/applicationAccess'
 import { createAdminClient } from '../../../../lib/supabase/admin'
+import { previewPlanImpact, type PreviewState } from '../../../../lib/onboarding/planImpact'
+
+type ClassesResult = { ok: boolean; code?: string; conflicts?: { series: string; date: string; mock: string }[] }
+// Nothing was changed. Restoring the classes would put one over a booked mock; the student reviews the mock (or keeps classes finished).
+const undoRefusal = (r: ClassesResult) => NextResponse.json({ ok: false, code: 'UNDO_CONFLICT', conflicts: r.conflicts ?? [], error: 'Your classes were not restored: a class would land on a mock you booked. Nothing was changed. Move or cancel that mock in Calendar, then undo again, or keep your classes finished.', reviewHref: '/app/calendar' }, { status: 409 })
 
 /**
  * Manual fallback for "my classes have finished" — the only signal of this kind
@@ -33,14 +38,28 @@ export async function POST(req: NextRequest) {
   }
 
   const classesCompletedAt = done ? todayInZone(profile.timezone ?? 'UTC', new Date()) : null
-  // One transaction: the profile date AND the future of the weekly class series (see set_classes_finished). Past classes, logs and the accepted cycle are untouched.
-  const { data: result, error } = await createAdminClient().rpc('set_classes_finished', { p_user: user.id, p_done: done, p_date: classesCompletedAt ?? todayInZone(profile.timezone ?? 'UTC', new Date()) })
-
-  if (error) { console.error('[classes-completed]', error.message); return NextResponse.json({ ok: false, error: 'Could not save this. Nothing was changed; try again.' }, { status: 500 }) }
-  const r = result as { ok: boolean; code?: string; conflicts?: { series: string; date: string; mock: string }[] }
-  if (!r.ok && r.code === 'UNDO_CONFLICT') {
-    // Nothing was changed. Restoring the classes would put one over a booked mock; the student reviews the mock (or keeps classes finished).
-    return NextResponse.json({ ok: false, code: 'UNDO_CONFLICT', conflicts: r.conflicts ?? [], error: 'Your classes were not restored: a class would land on a mock you booked. Nothing was changed. Move or cancel that mock in Calendar, then undo again, or keep your classes finished.', reviewHref: '/app/calendar' }, { status: 409 })
+  const effective = classesCompletedAt ?? todayInZone(profile.timezone ?? 'UTC', new Date())
+  if (body.preview === true) {
+    try {
+      let refused: ClassesResult | null = null
+      const impact = await previewPlanImpact(user.id, async () => {
+        const r = (await createAdminClient().rpc('preview_setup_change', { p_user: user.id, p_step: 'classes_finished', p_args: { done }, p_date: effective }).throwOnError()).data as ClassesResult & { state: PreviewState | null }
+        if (!r.ok) refused = r
+        return r.state
+      })
+      if (refused) return undoRefusal(refused)
+      return NextResponse.json({ ok: true, impact })
+    } catch (e) {
+      console.error('[classes-completed preview]', (e as Error).message)
+      return NextResponse.json({ ok: false, code: 'preview_unavailable', error: 'The effect of this change could not be previewed. Nothing was saved.' }, { status: 503 })
+    }
   }
+
+  // One transaction: the profile date AND the future of the weekly class series (see set_classes_finished). Past classes, logs and the accepted cycle are untouched.
+  const { data: result, error } = await createAdminClient().rpc('set_classes_finished', { p_user: user.id, p_done: done, p_date: effective })
+
+  if (error) { console.error('[classes-completed]', error.message); return NextResponse.json({ ok: false, error: 'We could not confirm whether this saved. Reload to see the saved setting.' }, { status: 500 }) }
+  const r = result as ClassesResult
+  if (!r.ok && r.code === 'UNDO_CONFLICT') return undoRefusal(r)
   return NextResponse.json({ ok: true, classesCompletedAt: done ? classesCompletedAt : null, ...(result as object) })
 }

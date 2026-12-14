@@ -62,6 +62,8 @@ test.beforeAll(async () => {
   let d = addDays(today, 1); while (wd(d) !== 2) d = addDays(d, 1)
   // The class moves onto the last day of the ACCEPTED cycle when that is still ahead, so the overlapping task is genuinely part of the accepted week.
   S.occ = d; S.dest = String(c.ends_at_local) >= addDays(today, 1) && wd(String(c.ends_at_local)) !== 2 ? String(c.ends_at_local) : addDays(d, 1)
+  // On the week's last day (Monday for these Tuesday/Thursday classes) that destination lies past the week: this owned student's week is extended to hold it.
+  if (String(c.ends_at_local) < S.dest) await db.from('planning_cycles').update({ ends_at_local: S.dest }).eq('id', S.cycle).throwOnError()
 })
 
 test('deep link, keyboard, move one class with a lost response, restore, stale and conflict refusals', async ({ page }) => {
@@ -434,6 +436,9 @@ test('partial class log (UI) -> next-week continuation -> explicit whole-outcome
   const receipt = await shiftStudentTimeline(c.id, 1, ownedIds);
   { const cy = (await db.from('planning_cycles').select('timezone').eq('id', cycleId).single()).data!; const t0 = new Intl.DateTimeFormat('en-CA', { timeZone: (cy.timezone as string) || 'Europe/London' }).format(new Date()); await db.from('planning_cycles').update({ starts_at_local: addDays(t0, -7), ends_at_local: addDays(t0, -1) }).eq('id', cycleId) }   // fixture: the shifted cycle is a closed past week rec.api(`time fixture: ${JSON.stringify(receipt.tables)}`, async () => {})
   await db.from('plan_blocks').update({ execution: 'partial' }).in('id', cons.map(x => x.id as string))
+  // SEEDED: a sitting left three minutes of one follow-up unplaced. Too little for a task of its own, and it must not stop the week closing.
+  const short = (await db.from('class_session_items').select('id, planned_minutes').eq('session_id', sess[0].id).eq('outcome_id', B!.id).single().throwOnError()).data!
+  await db.from('class_session_items').update({ planned_minutes: Number(short.planned_minutes) + 3 }).eq('id', short.id).throwOnError()
   const shiftedDay = (await db.from('class_sessions').select('class_date').eq('id', sess[0].id).single()).data!.class_date as string
   expect(shiftedDay).toBe(addDays(classDay, -7))
 

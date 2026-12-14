@@ -1,7 +1,7 @@
 /** The completed-sitting and retake screens, including the canonical date editor. Only the past-exam premise is preloaded. */
 import { test, expect } from '@playwright/test'
 import { createStudent } from '../../../scripts/lib/e2eSession'
-import { admin, login, noHorizontalOverflow, RUN, addDays } from './helpers'
+import { admin, login, noHorizontalOverflow, RUN, addDays, saveSetup } from './helpers'
 const db = admin(), owned: string[] = [], S = { id: '', email: '' }
 test.beforeAll(async () => { const a = await createStudent(db, `p7r${RUN}`, { onboard: true, register: id => owned.push(id) }); S.id = a.id; S.email = a.email })
 test.afterAll(async () => { for (const id of owned.splice(0)) await db.auth.admin.deleteUser(id) })
@@ -16,11 +16,7 @@ test('review a new sitting, cancel, refuse a stale date and resume the saved pla
     await tab.getByRole('button', { name: new RegExp(`^${window.sitting}`, 'i') }).click()
     await tab.getByRole('button', { name: 'Yes, I have a date' }).click()
     await tab.getByLabel('Exact booked exam date').fill(String(window.window_opens).slice(0, 10))
-    await tab.getByRole('button', { name: 'Save', exact: true }).click()
-    const continueAfterImpact = tab.getByRole('button', { name: 'Continue', exact: true })
-    await expect(tab.getByRole('heading', { name: 'After the exam' }).or(continueAfterImpact)).toBeVisible()
-    if (await continueAfterImpact.isVisible()) await continueAfterImpact.click()
-    await expect(tab).toHaveURL(/\/app\/exam/)
+    await saveSetup(tab, () => tab.waitForURL(url => url.pathname === '/app/exam'))
   }
   await page.getByRole('button', { name: 'I sat the exam', exact: true }).click()
   await expect(page.locator('[data-exam-phase="sat"]')).toBeVisible()
@@ -29,7 +25,14 @@ test('review a new sitting, cancel, refuse a stale date and resume the saved pla
   await expect(page.getByText('Saved as your own report.')).toBeVisible()
   await page.getByRole('button', { name: 'Request a retake plan' }).click()
   await page.getByRole('link', { name: 'Choose your next exam date' }).click()
+  const original = (await db.from('plan_blocks').select('id').eq('user_id', S.id).throwOnError()).data!.map(b => b.id)
   await editDate(page, 0)
+  // A later booked date alone activates nothing: the sitting stays recorded and study stays paused.
+  await expect(page.locator('[data-exam-phase="sat"]')).toBeVisible()
+  expect((await db.from('exam_completion').select('sat_on').eq('user_id', S.id).throwOnError()).data).toEqual([{ sat_on: sat }])
+  await page.goto('/app')
+  await expect(page.locator('[data-exam-sat]')).toBeVisible()
+  await page.goto('/app/exam')
   const prepare = async () => {
     await page.getByRole('button', { name: 'Preview my retake plan' }).click()
     await expect(page.getByTestId('retake-preview')).toBeVisible()
@@ -71,4 +74,14 @@ test('review a new sitting, cancel, refuse a stale date and resume the saved pla
   await expect(page.getByRole('heading', { name: 'Previous sittings' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Calendar at this sitting' })).toHaveAttribute('href', `/app/calendar?week=${sat}`)
   await noHorizontalOverflow(page)
+  // One active plan for the new date, at most one open week, and every earlier task still there.
+  const plans = (await db.from('study_roadmaps').select('target_date').eq('user_id', S.id).eq('status', 'active').throwOnError()).data!
+  expect(plans).toEqual([{ target_date: String(windows[1].window_opens).slice(0, 10) }])
+  expect((await db.from('planning_cycles').select('id').eq('user_id', S.id).eq('status', 'active').throwOnError()).data!.length).toBe(1)
+  const now = new Set((await db.from('plan_blocks').select('id').eq('user_id', S.id).throwOnError()).data!.map(b => b.id))
+  expect(original.filter(id => !now.has(id))).toEqual([])
+  await page.goto('/app')
+  await expect(page.locator('#next-up-h')).toBeVisible()
+  await expect(page.locator('#next-up-h')).not.toHaveText(/Study is paused|Did you sit the exam/)
+  await expect(page.locator('[data-exam-sat]')).toHaveCount(0)
 })

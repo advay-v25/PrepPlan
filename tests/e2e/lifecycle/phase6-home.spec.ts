@@ -5,14 +5,15 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import { createStudent } from '../../../scripts/lib/e2eSession'
-import { addDays, admin, login, noHorizontalOverflow, recorder, RUN, zoneAtLocalHour } from './helpers'
+import { addDays, admin, login, noHorizontalOverflow, recorder, RUN } from './helpers'
+import { studyDayZone } from '../../../scripts/lib/studyDayZone'
 import { todayInZone } from '../../../src/lib/planning/studyWeek'
 import { scopedErrors } from './scopedErrors'
 
 const db = admin(), rec = recorder(), owned: string[] = []
 const S = { id: '', email: '' }, se = scopedErrors(), unexpected = se.unexpected
-// The student's clock is known: a zone where it is mid-morning now, so "today" and its two tasks do not depend on when the suite runs.
-const ZONE = zoneAtLocalHour(10, 11, 9)
+// This journey is about today's two tasks, so the student's today must be a study day: a zone that is inside one right now (mid-morning when possible).
+const ZONE = studyDayZone()
 test.use({ timezoneId: ZONE })
 test.describe.configure({ mode: 'serial' })
 test.beforeAll(async () => {

@@ -59,6 +59,19 @@ check('following cycles are the normal seven days, each ending on the new pulse 
   const same = prospectiveWeek(series, addDays(EFF, -1), addDays(EFF, -2), 'UTC')
   check('the same-day boundary (a cycle that is the day before the class) holds one day and no earlier date', same.startDate === same.endDate || same.days.length <= 2)
 }
+// Owner decision, 7 Dec 2026: with no class in force, the cycle after one that ended on a Saturday is exactly the next Monday-Sunday week.
+// The Sunday in between belongs to no cycle.
+{
+  const sat = prospectiveWeek([], '2026-12-14', '2026-12-12', 'UTC')
+  check('self-study after a Saturday-ending cycle: Monday to Sunday, seven days', sat.startDate === '2026-12-14' && sat.endDate === '2026-12-20' && sat.days.length === 7, `${sat.startDate}..${sat.endDate}`)
+  const gap = prospectiveWeek([], '2026-12-13', '2026-12-12', 'UTC')
+  check('...asked about the Sunday in between, the next cycle is that same week (never a Sunday-only or eight-day one)', gap.startDate === '2026-12-14' && gap.days.length === 7, `${gap.startDate}..${gap.endDate}`)
+  check('after a Sunday-ending cycle: the ordinary Monday-Sunday week', prospectiveWeek([], '2026-12-14', '2026-12-13', 'UTC').startDate === '2026-12-14')
+  const following = prospectiveWeek([], '2026-12-21', '2026-12-12', 'UTC')
+  check('...and the weeks after follow without a further gap', following.startDate === '2026-12-21' && following.days.length === 7, `${following.startDate}..${following.endDate}`)
+  const wk = prospectiveWeek([{ weekdays: [3] as any, starts_on: '2026-12-13', ends_on: null }], '2026-12-13', '2026-12-12', 'UTC')
+  check('a class series starting that Sunday keeps its own boundary', wk.startDate === '2026-12-13', `${wk.startDate}..${wk.endDate}`)
+}
 // An accepted/known cycle is never re-derived: the function only produces dates after `known`.
 check('nothing at or before the known cycle end is ever produced', [...weeks.keys()].every(d => d > known) && [...weeks.values()].every(w => w.s > known))
 check('a forecast beyond eight weeks still uses the new pattern, not today\'s', weekdayOf(prospectiveWeek(series, addDays(known, 300), known, 'UTC').endDate) === 2)

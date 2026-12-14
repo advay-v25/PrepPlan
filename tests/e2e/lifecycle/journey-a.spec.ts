@@ -8,7 +8,7 @@ import { createStudent } from '../../../scripts/lib/e2eSession'
 import { shiftStudentTimeline } from '../../../scripts/lib/timeFixture'
 import { releaseBankLock } from '../../../scripts/lib/bankLock'
 import { todayInZone } from '../../../src/lib/planning/studyWeek'
-import { admin, addDays, wd, login, makeBank, destroyBank, noHorizontalOverflow, recorder, RUN } from './helpers'
+import { admin, addDays, wd, login, makeBank, destroyBank, noHorizontalOverflow, recorder, RUN, startThisWeekToday } from './helpers'
 
 const db = admin()
 const rec = recorder()
@@ -89,8 +89,8 @@ test('onboarding in the UI: fresh profile, reload midway, accept the first plan'
     await page.getByRole('button', { name: 'Accept and open Calendar' }).click(); await page.waitForURL(/\/app/)
   })
   await rec.api('saved state matches the inputs (profile, windows, zero reported coverage, cycle Monday–Sunday)', async () => {
-    const prof = (await db.from('profiles').select('stage, registered, exam_sitting, exam_date, prep_mode, max_session_minutes, onboarding_status').eq('id', S.id).single()).data
-    expect(prof).toEqual({ stage: 'starting_fresh', registered: false, exam_sitting: 'may', exam_date: null, prep_mode: 'self_study', max_session_minutes: 45, onboarding_status: 'complete' })
+    const prof = (await db.from('profiles').select('stage, registered, exam_sitting, exam_date, prep_mode, max_session_minutes, onboarding_status, timezone').eq('id', S.id).single()).data
+    expect(prof).toEqual({ stage: 'starting_fresh', registered: false, exam_sitting: 'may', exam_date: null, prep_mode: 'self_study', max_session_minutes: 45, onboarding_status: 'complete', timezone: 'Europe/London' })   // the browser's zone, not the database default
     expect((await db.from('user_topic_exposure').select('topic_id').eq('user_id', S.id)).data).toEqual([])
     const wins = (await db.from('availability_windows').select('weekday').eq('user_id', S.id).eq('status', 'active')).data ?? []
     expect(wins.length).toBe(6)
@@ -110,6 +110,12 @@ const openTask = async (page: Page, t: { id: string; local_date: string }) => {
 const eventMinutes = async (id: string) => ((await db.from('task_events').select('actual_duration_minutes').eq('task_id', id).not('actual_duration_minutes', 'is', null)).data ?? []).reduce((a, e) => a + Number(e.actual_duration_minutes), 0)
 
 test('Calendar in the UI: finish one reading, part-do another with minutes, defer one; quick capture on a third', async ({ page }) => {
+  const opened = await startThisWeekToday(S.id)
+  if (opened) {
+    S.timeFixtures.push({ id: 'T0', ...opened, student: S.id, proves: 'work inside an open week when the first week was accepted on the paper day', cannotProve: 'that Monday arrived' })
+    S.cycle = (await db.from('planning_cycles').select('id, starts_at_local, ends_at_local').eq('user_id', S.id).eq('status', 'active').single().throwOnError()).data
+    S.tasks = (await db.from('plan_blocks').select('id, title, local_date, task_type, lm_id, duration_minutes, execution').eq('cycle_id', S.cycle.id).eq('task_type', 'study').is('cancelled_at', null).order('local_date').order('title').throwOnError()).data ?? []
+  }
   await login(page, db, S.email)
   const byReading = new Map<string, any[]>(); for (const t of S.tasks!) byReading.set(t.lm_id, [...(byReading.get(t.lm_id) ?? []), t])
   const readings = [...byReading.keys()]

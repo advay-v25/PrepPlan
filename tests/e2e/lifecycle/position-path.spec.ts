@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import { createStudent, FRESH_STUDENT_ONBOARDING } from '../../../scripts/lib/e2eSession'
 import { shiftStudentTimeline } from '../../../scripts/lib/timeFixture'
 import { acquireBankLock, releaseBankLock } from '../../../scripts/lib/bankLock'
-import { addDays, admin, destroyBank, login, makeBank, noHorizontalOverflow, RUN, removeStudent } from './helpers'
+import { acquireEmptyBank, addDays, admin, destroyBank, login, makeBank, noHorizontalOverflow, RUN, removeStudent, startThisWeekToday, closeOpenWeekTodayIfSunday } from './helpers'
+import { sundayZone, weekdayControlZone } from '../../../scripts/lib/studyDayZone'
 import { todayInZone } from '../../../src/lib/planning/studyWeek'
 
 const roadmap = '/app/curriculum?view=roadmap'
@@ -25,8 +26,12 @@ async function scorePaper(page: Page, db: ReturnType<typeof admin>, attemptId: s
   await page.waitForURL(/\/result$/)
 }
 
-for (const [mode, hasBank] of [['self-study', true], ['class-led', true], ['empty bank', false], ['mock prep, no fresh re-check', true], ['mock prep, fresh re-check', true]] as const) {
-  test(`${mode}: logged chapter, dated evidence and feasible recall`, async ({ page }) => {
+// Each case runs for a student whose OWN day is a Sunday and for a weekday control (Monday to Wednesday), whatever day it is in London; a variant with no such zone right now is skipped with that reason.
+const dayZone = (day: 'weekday' | 'Sunday') => day === 'Sunday' ? sundayZone() : weekdayControlZone()
+for (const day of ['weekday', 'Sunday'] as const) for (const [mode, hasBank] of [['self-study', true], ['class-led', true], ['empty bank', false], ['mock prep, no fresh re-check', true], ['mock prep, fresh re-check', true]] as const) {
+  test(`${mode} (student-local ${day}): logged chapter, dated evidence and feasible recall`, async ({ page }) => {
+    const zone = dayZone(day)!
+    test.skip(!zone, `No time zone is on a ${day === 'Sunday' ? 'Sunday' : 'Monday to Wednesday'} right now; run it at another hour.`)
     test.skip(process.env.E2E_SUITE !== 'local-stack', 'This scenario uses owned timeline fixtures on the local stack.')
     test.setTimeout(180_000)
     const db = admin(), owned: string[] = []
@@ -38,11 +43,12 @@ for (const [mode, hasBank] of [['self-study', true], ['class-led', true], ['empt
     try {
       const student = await createStudent(db, `position${RUN}`, {
         onboard: true, register: id => owned.push(id),
-        onboarding: { ...FRESH_STUDENT_ONBOARDING, ...(mode === 'class-led' ? { classes: [{ weekday: 2 }, { weekday: 4 }] } : {}) },
+        onboarding: { ...FRESH_STUDENT_ONBOARDING, exam: { ...FRESH_STUDENT_ONBOARDING.exam, timezone: zone }, ...(mode === 'class-led' ? { classes: [{ weekday: 2 }, { weekday: 4 }] } : {}) },
       })
+      await startThisWeekToday(student.id, zone)   // the chapter is logged and checked inside an open week
       if (mockPrep) {
         // Own fixture: bring the booked target within the planner's existing final phase.
-        await db.from('profiles').update({ registered: true, exam_date: addDays(todayInZone('Europe/London'), 38) }).eq('id', student.id).throwOnError()
+        await db.from('profiles').update({ registered: true, exam_date: addDays(todayInZone(zone), 38) }).eq('id', student.id).throwOnError()
       }
       const { data: reading } = await db.from('curriculum_readings').select('title').eq('id', readingId).single().throwOnError()
       await login(page, db, student.email, '/app')
@@ -60,7 +66,7 @@ for (const [mode, hasBank] of [['self-study', true], ['class-led', true], ['empt
       await expect(page.getByRole('heading', { name: 'Session logged.' })).toBeVisible()
 
       if (hasBank) bank = await makeBank([readingId])
-      else await acquireBankLock()
+      else await acquireEmptyBank()
       await page.goto(hasBank ? '/app/tests' : `/app/tests?view=practice&reading=${readingId}`)
       await page.getByRole('button', { name: hasBank ? /^Review and start/ : 'Review this check' }).click()
       let attemptId: string | null = null
@@ -76,6 +82,7 @@ for (const [mode, hasBank] of [['self-study', true], ['class-led', true], ['empt
 
       // Rebase only this fixture's recorded dates. The score and item versions stay intact.
       await shiftStudentTimeline(student.id, 5, owned)
+      await closeOpenWeekTodayIfSunday(student.id, zone)   // the next week must hold study days for recall and repair
       await page.goto(roadmap)
       if (attemptId) {
         const { data: attempt } = await db.from('assessment_attempts').select('submitted_at,score').eq('id', attemptId).single().throwOnError()
@@ -99,9 +106,22 @@ for (const [mode, hasBank] of [['self-study', true], ['class-led', true], ['empt
           await group.getByText('Keep for later', { exact: true }).click()
         }
         const ack = page.getByRole('checkbox', { name: /Close this week without a paper/ })
-        if (await ack.isVisible()) await ack.check()
+        const preview = page.getByRole('button', { name: 'Preview next week' })
+        // The review opens only when its prerequisite is met: when the week has no scored paper to close it, the student's own acknowledgement is the prerequisite.
+        // Asking before giving it is refused in words and builds no preview; after it, the same press builds one.
+        if (await ack.isVisible()) {
+          // Held back until the acknowledgement (a returning student's saved draft keeps it ticked): the button is off, or pressing it is refused in words. Either way no preview exists yet.
+          if (!(await ack.isChecked()) && await preview.isEnabled()) {
+            await preview.click()
+            await expect(page.getByText(/Confirm that you are closing this week without a paper/).first()).toBeVisible()
+          }
+          if (!(await ack.isChecked())) { await expect(page.getByRole('heading', { name: 'Next week, as it will be saved' })).toHaveCount(0); await ack.check() }
+        } else expect(hasBank, 'a week with no bank must ask to be closed without a paper').toBe(true)
         for (const report of await page.getByRole('checkbox', { name: 'Leave unreported' }).all()) await report.check()
-        await page.getByRole('button', { name: 'Preview next week' }).click()
+        // A closed gate is a named state, not a 20-second timeout: say which one the student is in.
+        try { await expect(preview).toBeEnabled({ timeout: 20_000 }) }
+        catch { throw new Error(`"Preview next week" stayed disabled for a student-local ${day} (${zone}). The review page said: ${(await page.locator('main').innerText()).replace(/\s+/g, ' ').slice(0, 500)}`) }
+        await preview.click()
         await expect(page.getByRole('heading', { name: 'Next week, as it will be saved' })).toBeVisible()
       }
       await buildPreview()

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Request } from '@playwright
 import { createStudent, classLedPersona, FRESH_STUDENT_ONBOARDING } from '../../../scripts/lib/e2eSession'
 import { shiftStudentTimeline } from '../../../scripts/lib/timeFixture'
 import { todayInZone } from '../../../src/lib/planning/studyWeek'
-import { addDays, admin, login, noHorizontalOverflow, RUN, wd, removeStudent } from './helpers'
+import { addDays, admin, login, noHorizontalOverflow, RUN, wd, removeStudent, idleWatch } from './helpers'
 
 /**
  * Phase 6 · input given while a page is still loading. The load is really slow (the page's scripts are held back), the student acts as soon as a control
@@ -25,7 +25,9 @@ const refusedByBrowser = async (page: Page, field: Locator, requests: unknown[])
   expect(await badInput(field)).toBe(true)
 }
 
+let idle: () => Promise<void>   // set per test, before its first navigation
 async function run(page: Page, tag: string, body: (s: { id: string; email: string }, owned: string[]) => Promise<void>, classLed = false) {
+  idle = idleWatch(page)
   const owned: string[] = []
   try {
     const s = await createStudent(db, `${tag}${RUN}`, { onboard: true, register: id => owned.push(id), onboarding: classLed ? (await classLedPersona(db)).options : { ...FRESH_STUDENT_ONBOARDING } })
@@ -96,6 +98,15 @@ test('early input · study time edited while the Settings setup screen loads is 
     await save.focus(); await page.keyboard.press('Enter')
     await expect.poll(() => posts.length, { timeout: 30_000 }).toBe(1)
     expect(posts[0].windows).toEqual(expect.arrayContaining([expect.objectContaining({ weekday: 1, startTime: '19:15' }), expect.objectContaining({ weekday: 2, endTime: '21:45' })]))
+    // The first request only previews; confirming sends exactly the previewed answers.
+    expect(posts[0].preview).toBe(true)
+    // The app asks for confirmation only when the change touches days still ahead (Monday and Tuesday are behind from Wednesday on); otherwise it saves straight away.
+    const confirm = page.getByRole('button', { name: 'Save changes', exact: true })
+    await expect.poll(async () => posts.length > 1 || await confirm.isVisible(), { timeout: 30_000 }).toBe(true)
+    if (posts.length === 1) await confirm.click()
+    await expect.poll(() => posts.length, { timeout: 30_000 }).toBe(2)
+    const { preview: _previewed, ...previewed } = posts[0]
+    expect(posts[1]).toEqual(previewed)
     await expect.poll(async () => (await db.from('availability_windows').select('weekday, start_time, end_time').eq('user_id', s.id).eq('status', 'active').eq('weekday', 1).throwOnError()).data!.map(w => String(w.start_time).slice(0, 5)), { timeout: 30_000 }).toEqual(['19:15'])
     await noHorizontalOverflow(page)
   })
@@ -341,7 +352,7 @@ test('early input · Readiness disclosures opened while the page loads stay as o
     await row.locator(':scope > summary').press('Enter').catch(() => {})
     const opened = [await topic.getAttribute('open'), await row.getAttribute('open')]
     await attached(page.getByRole('link', { name: 'Roadmap', exact: true }).last())
-    await page.waitForLoadState('networkidle')
+    await idle()
     expect([await topic.getAttribute('open'), await row.getAttribute('open')]).toEqual(opened)
     expect(opened[0]).toBe('')
     expect(messages).toEqual([])
@@ -369,7 +380,7 @@ test('early input · reading, overview and Roadmap disclosures toggled while the
       const now = await details.getAttribute('open')
       expect(now, what).not.toBe(was)
       await attached(page.locator('a[href]:visible').first())
-      await page.waitForLoadState('networkidle')
+      await idle()
       expect(await details.getAttribute('open'), url).toBe(now)
     }
     expect(messages).toEqual([])

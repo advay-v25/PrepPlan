@@ -1,3 +1,4 @@
+import { perRequest } from '../../ops/perRequest'
 import { WEEKLY_PAPER_SOFT_MAX_QUESTIONS } from '../../tests/limits'
 import { createAdminClient } from '../../supabase/admin'
 import { allowedTiers } from '../../diagnostic/blueprint'
@@ -168,7 +169,8 @@ export function isPersistedPaperScope(v: unknown): v is PersistedPaperScope {
 // ---------------------------------------------------------------------------
 
 /** The manifest papers are assembled from: the active one that can build blueprints. */
-export async function getPaperManifestId(): Promise<string | null> {
+export const getPaperManifestId = perRequest(() => readPaperManifestId(), () => 'active')
+async function readPaperManifestId(): Promise<string | null> {
   const admin = createAdminClient()
   const { data } = await admin.from('curriculum_manifests').select('id, capabilities').eq('is_active', true).throwOnError()
   const usable = (data ?? []).find(m => (m.capabilities as any)?.blueprint_available)

@@ -19,6 +19,7 @@ function connect() {
   // A target file may name the Session pooler (host plus `postgres.<ref>` user) because new projects serve the direct host over IPv6 only.
   const host = process.env.SUPABASE_DB_HOST || `db.${projectId}.supabase.co`
   const user = process.env.SUPABASE_DB_USER || 'postgres'
+  if (process.env.LOCAL_STACK === '1' && !['127.0.0.1', 'localhost'].includes(host)) throw new Error('A local test stack is loaded (LOCAL_STACK=1): the database must be on loopback.')
   return new Client({
     connectionString: `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${process.env.SUPABASE_DB_PORT || 5432}/postgres`,
     ssl: ['127.0.0.1', 'localhost'].includes(host) ? false : { rejectUnauthorized: false },   // the isolated local stack has no TLS; every hosted host keeps it

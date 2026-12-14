@@ -25,6 +25,10 @@ const J = { 'Content-Type': 'application/json' }
 const made: string[] = []
 type Student = Awaited<ReturnType<typeof createStudent>>
 const TARGET = 'mnlezctdqkdfgvmipmcj'
+/** The test bank goes where the students are: the loaded local stack, otherwise the confirmed disposable project. */
+const bank = (cmd: 'create' | 'destroy', args: string[]) => execFileSync('node', process.env.LOCAL_STACK === '1'
+  ? ['scripts/local-stack.cjs', 'bank', cmd, `--dir=${process.env.LOCAL_STACK_DIR}`, ...args]
+  : ['scripts/fixture-bank.cjs', cmd, `--confirm-target=${TARGET}`, ...args], { stdio: 'inherit' })
 
 const block = (uid: string, cycleId: string, id: string, o: Record<string, unknown> = {}) => ({
   id, user_id: uid, cycle_id: cycleId, title: id, detail: 'd', task_type: 'study', origin: 'planner', priority: 'core', placement: 'day_preferred', execution: 'not_started',
@@ -52,7 +56,7 @@ async function dropStudents() { const ids = made.splice(0); for (const id of ids
 async function intentsAndMissedDay(st: Student, cyc: string, tag: string) {
   // Open work for today (3 movable, 1 already started) and one for tomorrow.
   const day = [`${tag}-m1`, `${tag}-m2`, `${tag}-m3`], started = `${tag}-m4`
-  await admin.from('plan_blocks').insert([...day.map(id => block(st.id, cyc, id, { title: `Missed ${id}` })), block(st.id, cyc, started, { title: 'Started task', execution: 'in_progress' })])
+  await admin.from('plan_blocks').insert([...day.map(id => block(st.id, cyc, id, { title: `Missed ${id}` })), block(st.id, cyc, started, { title: 'Started task', execution: 'in_progress' })]).throwOnError()
   const bystander = `${tag}-by`; await admin.from('plan_blocks').insert(block(st.id, cyc, bystander, { title: 'Tomorrow', local_date: addDays(today, 1), day: addDays(today, 1) }))
 
   // --- supported intents answer from verified state, with links that resolve
@@ -115,13 +119,15 @@ async function partOne() {
   const start = await st.s.post('/api/tests/start', { kind: 'practice', readingId: 'r028' })
   check('starting practice is refused and creates nothing', start.status === 409 && ((await admin.from('assessment_attempts').select('id').eq('user_id', st.id)).data ?? []).length === 0)
   const html = await (await st.s.req('/app/coach')).text()
-  check('the Coach page renders every supported suggestion', ['What should I do today?', 'I missed today', 'My availability changed', 'Why is my week lighter?', 'Right, but slow', 'A mock is coming up', 'Teach me this chapter'].every(t => html.includes(t.replace(/'/g, '&#x27;')) || html.includes(t)))
+  // Only the suggestion row: the saved conversation above it repeats whatever the student typed.
+  const offered = [...(/coach-suggestions--page">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '').matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(m => m[1])
+  check('the Coach page offers its three suggestions for a student with no result, and never advertises teaching', JSON.stringify(offered) === JSON.stringify(['What should I do today?', 'I missed today', 'What should I focus on?']), JSON.stringify(offered))
 }
 
 async function partTwo() {
   console.log('\n2. Fixture journey (test-only approved bank; NOT live-bank capability)')
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'coach-journey-')), 'bank.json')
-  execFileSync('node', ['scripts/fixture-bank.cjs', 'create', `--confirm-target=${TARGET}`, `--out=${file}`, '--readings=r028', '--per-outcome=8', '--variants=1'], { stdio: 'inherit' })
+  bank('create', [`--out=${file}`, '--readings=r028', '--per-outcome=8', '--variants=1'])
   try {
     const st = await createStudent(admin, 'cj2', { onboard: true }); made.push(st.id)
     const cyc = await completeScope(st, 'c2')
@@ -179,7 +185,7 @@ async function partTwo() {
     check('the weekly result is unchanged by the practice', prev.analysis.overall.correct === r.analysis.overall.correct)
   } finally {
     await dropStudents()
-    try { execFileSync('node', ['scripts/fixture-bank.cjs', 'destroy', `--confirm-target=${TARGET}`, `--file=${file}`], { stdio: 'inherit' }) } catch (e) { console.error('fixture cleanup failed:', (e as Error).message) }
+    try { bank('destroy', [`--file=${file}`]) } catch (e) { console.error('fixture cleanup failed:', (e as Error).message) }
   }
 }
 

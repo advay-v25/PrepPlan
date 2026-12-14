@@ -23,7 +23,8 @@ export function CoverageControl({ readingId, topicId, label, current, protectedB
       const b = await res.json().catch(() => null)
       if (res.ok && b?.ok) { setSaved(v); router.refresh() }
       else setError(res.status === 409 && b?.code === 'VERIFIED_COVERAGE_PROTECTED' ? 'Your answers already verified this reading, so a report cannot replace it. Nothing was saved.' : (b?.error ?? 'That was not saved. Nothing changed.'))
-    } catch { setError('Could not reach the server. That was not saved.') }
+    // No reply is not proof that nothing was saved.
+    } catch { setError('Could not confirm that this saved. Reload to check, then choose again if needed.') }
     setBusy(false)
   }
 

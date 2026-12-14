@@ -5,7 +5,8 @@
  *
  *   node scripts/fault-upstream.cjs --port=4144 --faults=/tmp/x/faults.json --log=/tmp/x/upstream.log
  *
- * Faults are read from the JSON file on EVERY request: { "rules": [{ "id": "…", "match": "/rest/v1/plan_blocks", "mode": "stall" | "status", "status": 500, "ms": 40000 }] }.
+ * Faults are read from the JSON file on EVERY request: { "rules": [{ "id": "…", "match": "/rest/v1/plan_blocks", "mode": "stall" | "status" | "delay", "status": 500, "ms": 40000 }] }.
+ * "delay" holds every matching request (body intact) for ms, then forwards it: what a distant database costs a page.
  * With no file (or no rules) it is a transparent proxy. It only forwards to the confirmed disposable staging project and listens on 127.0.0.1 only, so
  * it cannot expose or alter anything for any other process. Every applied fault, and every request the CLIENT cancelled mid-flight, is logged with a timestamp.
  */
@@ -50,6 +51,7 @@ const server = http.createServer((req, res) => {
     req.pipe(up)
   }
   if (!rule) return forward()
+  if (rule.mode === 'delay') { const wait = setTimeout(() => { if (!res.destroyed) forward() }, rule.ms || 30); res.on('close', () => clearTimeout(wait)); return }
   if (rule.mode === 'status') { log({ event: 'fault_status', id: rule.id, status: rule.status, url: (req.url || '').slice(0, 120) }); done = true; res.writeHead(rule.status || 500, { 'content-type': 'application/json', ...CORS }); return res.end(JSON.stringify({ message: 'harness fault', code: 'HARNESS' })) }
   log({ event: 'fault_stall', id: rule.id, ms: rule.ms, url: (req.url || '').slice(0, 120) })
   const timer = setTimeout(() => { if (!res.destroyed) { log({ event: 'stall_released', id: rule.id }); forward() } }, rule.ms || 30000)

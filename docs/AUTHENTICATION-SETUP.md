@@ -1,13 +1,13 @@
 # PrepPlan security and authentication setup
 
-The application code and the Supabase development project have the new controls. Use this checklist to connect the public app, mail and Google accounts. The project `asylsxszdhlnzewhwtga` is disposable development, even when a local script calls it staging. Use a separate Supabase project before enrolling real students.
+Use this checklist to connect the public app, mail and Google accounts. Which project is which, and the order of release steps, are in the [Phase 9 release record](PHASE-9-RELEASE-RECORD.md). The dashboard links below point at `asylsxszdhlnzewhwtga`, an older disposable development project: open the same screens on the project you are actually configuring.
 
 The examples use `https://app.YOUR_DOMAIN`. Substitute the real origin everywhere. Local development uses `http://localhost:3000`. Keep the hostname consistent because browser sessions are scoped to it.
 
 ## 1. Secure the owner accounts and credentials
 
 - Rotate the database password before pushing or sharing the repository. An earlier commit contains a credential-like database URL in `scripts/legacy/test-db.cjs`, even though the file is absent from the current tree. Update only the affected private connection settings after rotation and check that a migration dry run can connect. Review any collaborators or backups that may already have had access. [Supabase development project](https://supabase.com/dashboard/project/asylsxszdhlnzewhwtga) · [Supabase database connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
-- Enable MFA for the people who administer Supabase, Google Cloud, the hosting account, Resend and the DNS registrar. Use named accounts, grant reviewer access only to the people who need it, and check Security Advisor on the actual project before opening the beta. The in-app reviewer role currently checks authentication and the database role. The app has no reviewer TOTP enrollment or AAL2 requirement. [Supabase production security checklist](https://supabase.com/docs/guides/security/production-checklist)
+- Enable MFA for the people who administer Supabase, Google Cloud, the hosting account, Resend and the DNS registrar. Use named accounts, grant reviewer access only to the people who need it, and check Security Advisor on the actual project before opening the beta. The in-app reviewer role checks authentication, the database role and, in invite-only mode, the invitation. A reviewer's approvals reach students only if the database owner has also registered them (release record, content steps). The app has no reviewer TOTP enrollment or AAL2 requirement. [Supabase production security checklist](https://supabase.com/docs/guides/security/production-checklist)
 - Add secrets through the relevant dashboard or a private local environment file. Keep production, development and testing keys separate. If you open a GitHub repository, enable the secret-scanning and push-protection options available to that repository. [GitHub secret scanning](https://docs.github.com/en/code-security/secret-scanning)
 
 ## 2. Set up the site and Supabase Auth
@@ -65,14 +65,16 @@ A first Google sign-in has no password, so PrepPlan sends that person to `/set-p
 |---|---|
 | `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPPORT_EMAIL` | App host and matching local environment. Use the canonical origin and a monitored support address. |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | App host and matching local environment. Use the project URL and public client key from that project. |
-| `SUPABASE_SERVICE_ROLE_KEY` | App host server environment only. Use the key for the same project. |
+| `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_SECRET_KEY`) | App host server environment only. Use the key for the same project. `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` is accepted in place of the anon key. |
 | `APP_SECURITY_SECRET` | App host server environment. Generate a distinct random 32-byte hex value, for example with `openssl rand -hex 32`. It is optional while using the existing server credential as a fallback. Rotation invalidates outstanding recovery links. |
 | `NEXT_PUBLIC_GOOGLE_SIGN_IN`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | App host before build, when enabling those features. Set up the corresponding provider before sending users through. |
 | Google client credentials, Turnstile secret, Auth SMTP settings | Supabase Authentication dashboard only. |
 | `MIGRATION_DATABASE_URL` or the environment-specific migration connection settings | Private migration environment only. The running app does not use this connection. |
 | `HEALTHCHECK_SECRET` | App host server environment and the monitoring service. Choose a distinct random secret if using protected readiness. |
 | `CRON_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | App host server environment if enabling reminders. The scheduler gets the cron credential only. Use a separate sending credential from Auth SMTP. |
-| `RELEASE_REVISION`, `EXPECTED_SCHEMA_VERSION` | App server environment if enabling release reporting and schema readiness. Use the inspected build and migration versions. |
+| `ROADMAP_FIXTURE_BANK`, `TRACE_READS`, `TRACE_CALLERS` | Test and measurement only. Never set them on a hosted environment. |
+| `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` | Optional, server only. Unset, Coach uses its built-in answers. |
+| `RELEASE_REVISION`, `EXPECTED_SCHEMA_VERSION`, `EXPECTED_ADMISSION` | App server environment, required for a release: the deployed commit, the newest migration name (without `.sql`) and `invite_only`. Readiness returns 503 on a schema or admission mismatch and says `unchecked` when an expectation is unset. |
 
 Find project values under the project's [API Keys](https://supabase.com/dashboard/project/asylsxszdhlnzewhwtga/settings/api-keys) and the connection dialog offered by your [Supabase project](https://supabase.com/dashboard/project/asylsxszdhlnzewhwtga). Use the intended project's dashboard when connecting production.
 

@@ -2,7 +2,8 @@ import { ledgerFromCounts, type Ledger } from '../../tests/scoreLedger'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '../../supabase/admin'
 import { addDays, todayInZone, utcToZonedParts, zonedTimeToUtc, type StudyWeek } from '../studyWeek'
-import { weekForDate } from '../schedule'
+import { planningWeekFor } from '../schedule'
+import { fitFrom } from '../pulse/firstCycle'
 import { buildCommitRows, buildWeekPlanWithPaper, loadOpenFlexible, loadPlacementContext, loadTimedBusy } from '../pulse/generateWeek'
 import { gapsAfterAccepted, subtractBusy } from '../pulse/gaps'
 import { getClassLogContext } from '../classlog/service'
@@ -123,7 +124,7 @@ export async function nextWeekFor(userId: string, cycleEnd: string, timezone: st
   const today = todayInZone(timezone, now)
   // A returning student needs one current recovery week, not an invented series
   // of weeks between their last recorded cycle and today.
-  const week = await weekForDate(userId, after > today ? after : today)
+  const week = await planningWeekFor(userId, after > today ? after : today)
   return week.startDate >= after ? week : { ...week, startDate: after, days: week.days.filter(day => day >= after) }
 }
 
@@ -482,7 +483,9 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
   // 1. Place continuing work around what the student actually has free.
   const estimates = input.mockEstimates === undefined || input.mockEstimates === null ? null : parseEstimates(input.mockEstimates)
   if (input.mockEstimates && !estimates) return { ok: false, code: 'invalid_choices', message: 'Estimates are whole minutes from 15 to 240.', state }
-  const [context, timedBusy, openFlexible, recommended, occupants] = await Promise.all([loadPlacementContext(userId, week, now), loadTimedBusy(userId, week), loadOpenFlexible(userId, week), loadMockTransition(userId, now, estimates).catch(() => null),
+  // Study time starts after the same review buffer the first week keeps, so reading the proposal cannot make it infeasible. `now` still dates everything.
+  const from = fitFrom(now)
+  const [context, timedBusy, openFlexible, recommended, occupants] = await Promise.all([loadPlacementContext(userId, week, from), loadTimedBusy(userId, week), loadOpenFlexible(userId, week), loadMockTransition(userId, now, estimates).catch(() => null),
     Array.isArray(input.extraWindows) && input.extraWindows.length ? occupantsFor(userId, week.days, week.timezone) : []])
   const busy: Record<string, { start: number; end: number; title: string }[]> = {}
   for (const o of occupants) (busy[o.date] ??= []).push({ start: o.start, end: o.start + o.durationMinutes, title: o.title })
@@ -536,27 +539,50 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
     revisionReadingIds: [...new Set(items.filter(i => i.taskType === 'review' && i.lmId && !i.outcomeId).map(i => i.lmId!))] }
   // Protecting core coverage defers revision and lets the carried work lead; a mock still goes ahead only when waiting for it would cost the mock itself.
   const holdMock = path === 'protect_core' && !(recommended?.available && recommended.verdict === 'start_with_gaps')
-  const planOptions = { closingCycleId: state.cycle.id, closingAnswers, now, lighter: input.lighter || path === 'protect_core', deferRevision: path === 'protect_core', mock: input.declineMock || holdMock ? null : recommended, mockWindows: carriedFill.remaining, blockedWindows: extra.windows, fillLeftover: input.useLeftover !== false }
+  const planOptions = { closingCycleId: state.cycle.id, closingAnswers, now, notBefore: from, lighter: input.lighter || path === 'protect_core', deferRevision: path === 'protect_core', mock: input.declineMock || holdMock ? null : recommended, mockWindows: carriedFill.remaining, blockedWindows: extra.windows, fillLeftover: input.useLeftover !== false }
   const baseline = buildWeekPlanWithPaper(userId, week, planOptions)
   const [baselinePlan, reducedPlan] = await Promise.all([
     baseline,
     items.length ? buildWeekPlanWithPaper(userId, week, { ...planOptions, reserved }) : baseline,
   ])
   const baselineRows = await buildCommitRows(userId, week, baselinePlan.days)
-  const generated = await buildCommitRows(userId, week, reducedPlan.days)
-  const { rows, dropped } = displaceDuplicates(generated, items.map(i => ({ taskType: i.taskType, lmId: i.lmId, outcomeId: i.outcomeId, repairThreadId: i.repairThreadId })))
-  const displaced = explainDisplacement(baselineRows, rows)
+  const carriedWork = items.map(i => ({ taskType: i.taskType, lmId: i.lmId, outcomeId: i.outcomeId, repairThreadId: i.repairThreadId }))
+  const rowsOf = async (p: typeof reducedPlan) => displaceDuplicates(await buildCommitRows(userId, week, p.days), carriedWork)
+  const first = await rowsOf(reducedPlan)
 
   // 2b. Class follow-up that never received a task is a durable obligation: it is proposed here as ordinary reviewed next-week work (never silently).
   const today = todayInZone(week.timezone, now)
-  const carried = await planOwedClassWork({
-    userId, closingCycleId: state.cycle.id, timezone: week.timezone, now,
+  // It comes before routine revision: it is first fitted as though this proposal's revision were not there; if any of it fits,
+  // the week is generated again with that time set aside, so revision takes only what is left. If none fits, revision keeps the slot.
+  const owedAround = (planned: typeof first.rows) => planOwedClassWork({
+    userId, closingCycleId: state.cycle.id, timezone: week.timezone, now: from,
     dates: context.studyDates.filter(d => d >= today && week.days.includes(d)),
     load: [
-      ...rows.map(r => ({ date: String(r.local_date), minutes: Number(r.duration_minutes), placement: r.placement as string | null, startsAt: (r.starts_at as string | null) ?? null })),
-      ...items.flatMap(i => sittingsOfTask(i.taskId).flatMap(x => x.date ? [{ date: x.date, minutes: x.minutes }] : [])),
+      ...planned.map(r => ({ date: String(r.local_date), minutes: Number(r.duration_minutes), placement: r.placement as string | null, startsAt: (r.starts_at as string | null) ?? null })),
+      // Work already accepted for these days keeps its time.
+      ...week.days.flatMap(date => [
+        ...(openFlexible[date] ?? []).map(minutes => ({ date, minutes })),
+        ...(timedBusy[date] ?? []).map(b => ({ date, minutes: b.end - b.start, placement: 'timed', startsAt: zonedTimeToUtc(date, clockOf(b.start), week.timezone).toISOString() })),
+      ]),
+      // A window the student added is reserved whole for what was put in it.
+      ...extra.windows.map(x => ({ date: x.date, minutes: x.end - x.start, placement: 'timed', startsAt: zonedTimeToUtc(x.date, clockOf(x.start), week.timezone).toISOString() })),
+      ...items.flatMap(i => sittingsOfTask(i.taskId).flatMap(x => x.date && !x.startsAt ? [{ date: x.date, minutes: x.minutes }] : [])),
     ],
   })
+  const revisionRow = new Set(reducedPlan.days.flatMap(d => d.portions).flatMap(p => p.priorityLane === 'consolidation' && p.lmId ? [p.lmId] : []))
+  const withoutRevision = first.rows.filter(r => !(r.task_type === 'review' && revisionRow.has(String(r.lm_id))))
+  let plan = reducedPlan, { rows, dropped } = first
+  let carried = await owedAround(withoutRevision)
+  if (carried.rows.length && withoutRevision.length < first.rows.length) {
+    const heldForClassWork: Record<string, number[]> = {}
+    for (const r of carried.rows) (heldForClassWork[String(r.local_date)] ??= []).push(Number(r.duration_minutes))
+    const next = await buildWeekPlanWithPaper(userId, week, { ...planOptions, ...(items.length ? { reserved } : {}), heldForClassWork })
+    const nextRows = await rowsOf(next)
+    const fitted = await owedAround(nextRows.rows)
+    if (fitted.rows.length) { plan = next; ({ rows, dropped } = nextRows); carried = fitted }
+    else carried = await owedAround(first.rows)
+  }
+  const displaced = [...explainDisplacement(baselineRows, first.rows), ...(plan === reducedPlan ? [] : explainDisplacement(first.rows, rows, 'Owed class follow-up comes before routine revision.'))]
   const allRows = [...rows, ...carried.rows] as typeof rows
 
   // 3. Fold each placement into the action the database will apply verbatim.
@@ -583,7 +609,7 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
     return { ok: false, code: 'changed', message: 'Your week changed while this was being prepared. Nothing was saved; try again.' }
   }
 
-  const mockProposal = describeMock(recommended, Boolean(input.declineMock) || holdMock, reducedPlan.mock)
+  const mockProposal = describeMock(recommended, Boolean(input.declineMock) || holdMock, plan.mock)
   const allSittings = continuing.flatMap(c => sittingsOfTask(c.taskId).map(x => ({ ...x, title: c.title, taskId: c.taskId, reason: x.reason ?? c.placement.reason ?? 'Kept for later.' })))
   const minutesOf = (l: { minutes: number }[]) => l.reduce((n, x) => n + x.minutes, 0)
   const recovery: RecoveryProposal | null = recStatus.level === 'on_track' ? null : {
@@ -595,23 +621,23 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
       waiting: allSittings.filter(x => !x.date).map(x => ({ title: x.title, minutes: x.minutes, reason: x.reason })),
     },
   }
-  const mockSlots = reducedPlan.mock ? [
-    ...(reducedPlan.mock.mock?.window ? [{ title: 'Mock sitting', ...reducedPlan.mock.mock }] : []),
-    ...reducedPlan.mock.debrief.filter(x => x.start !== undefined).map(x => ({ title: 'Debrief the mock', date: x.date, minutes: x.minutes, start: x.start! })),
-    ...reducedPlan.mock.followUp.filter(x => x.start !== undefined).map(x => ({ title: 'Follow up on what the mock found', date: x.date, minutes: x.minutes, start: x.start! })),
+  const mockSlots = plan.mock ? [
+    ...(plan.mock.mock?.window ? [{ title: 'Mock sitting', ...plan.mock.mock }] : []),
+    ...plan.mock.debrief.filter(x => x.start !== undefined).map(x => ({ title: 'Debrief the mock', date: x.date, minutes: x.minutes, start: x.start! })),
+    ...plan.mock.followUp.filter(x => x.start !== undefined).map(x => ({ title: 'Follow up on what the mock found', date: x.date, minutes: x.minutes, start: x.start! })),
   ] : []
   const stillWaiting = [
     ...allSittings.filter(x => !x.date).map(x => ({ title: x.title, minutes: x.minutes, reason: x.reason, type: byId.get(x.taskId)!.taskType })),
-    ...(input.declineMock || holdMock ? [] : reducedPlan.mock?.waits ?? []).map(w => ({ title: w.title, minutes: w.minutes, reason: w.reason, type: w.kind })),
+    ...(input.declineMock || holdMock ? [] : plan.mock?.waits ?? []).map(w => ({ title: w.title, minutes: w.minutes, reason: w.reason, type: w.kind })),
   ]
   const hoursOf = (m: number) => `${Math.round((m / 60) * 10) / 10} h`
   const waitingWork = stillWaiting.filter(x => !['mock', 'debrief', 'follow_up'].includes(x.type)), waitingMock = stillWaiting.filter(x => ['mock', 'debrief', 'follow_up'].includes(x.type))
-  const waitingRevision = (reducedPlan.revision?.waiting.length ?? 0)
+  const waitingRevision = (plan.revision?.waiting.length ?? 0)
   // New work offered for leftover window time, named; and the new work that still waits.
-  const offered = reducedPlan.days.flatMap(d => d.portions.filter(p => p.addedTimeNew).map(p => ({ title: p.title, minutes: p.durationMinutes, date: d.date, start: Number(p.paperStart!.slice(0, 2)) * 60 + Number(p.paperStart!.slice(3)), isNew: true })))
+  const offered = plan.days.flatMap(d => d.portions.filter(p => p.addedTimeNew).map(p => ({ title: p.title, minutes: p.durationMinutes, date: d.date, start: Number(p.paperStart!.slice(0, 2)) * 60 + Number(p.paperStart!.slice(3)), isNew: true })))
   const newWaiting = [
-    ...(reducedPlan.adaptation?.waiting ?? []).slice(0, 3).map(w => ({ title: `New study: ${w.name}`, minutes: w.minutes, reason: 'Not in this week’s proposal; it stays in the Roadmap.' })),
-    ...(reducedPlan.revision?.waiting ?? []).slice(0, 3).map(r => ({ title: `Revision: ${r.name}`, minutes: 0, reason: 'Due, and waiting for room.' })),
+    ...(plan.adaptation?.waiting ?? []).slice(0, 3).map(w => ({ title: `New study: ${w.name}`, minutes: w.minutes, reason: 'Not in this week’s proposal; it stays in the Roadmap.' })),
+    ...(plan.revision?.waiting ?? []).slice(0, 3).map(r => ({ title: `Revision: ${r.name}`, minutes: 0, reason: 'Due, and waiting for room.' })),
   ]
   const extraTime: ExtraTime | null = !extra.windows.length && !stillWaiting.length ? null : {
     useLeftover: input.useLeftover !== false,
@@ -632,11 +658,11 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
     // The receipt keeps what the proposal rested on, so a later week can read it back without guessing.
     adaptation: { lighter: Boolean(input.lighter), mock: mockProposal },
     recap: { ...state.recap, plannedBreak: input.plannedBreak === true, mock: mockProposal ? { verdict: mockProposal.verdict, estimates: mockProposal.estimates, declined: mockProposal.declined, led: mockLed } : estimates ? { estimates } : null, extraWindows: extra.windows, recovery: recStatus.level === 'on_track' ? null : { path, level: recStatus.level, owedMinutes: recStatus.numbers.owedMinutes, owedItems: recStatus.numbers.owedItems }, classReportsLeftUnreported: unreportedClasses, carryover: state.carryover.length, nextWeek: { startDate: week.startDate, endDate: week.endDate }, summary: { continuing, displaced, classFollowUp: { placed: carried.placed, waiting: carried.waiting } },
-      adaptation: reducedPlan.adaptation && {
-        mode: reducedPlan.adaptation.mode, factor: reducedPlan.adaptation.factor, usedCycles: reducedPlan.adaptation.usedCycles, lighter: Boolean(input.lighter),
-        optionalMinutes: reducedPlan.adaptation.optionalMinutes, headline: reducedPlan.adaptation.headline, reasons: reducedPlan.adaptation.reasons,
-        waiting: reducedPlan.adaptation.waiting.length, waitingWork: reducedPlan.adaptation.waiting.slice(0, 8),
-        ahead: reducedPlan.adaptation.reconciliation?.summary ?? null } },
+      adaptation: plan.adaptation && {
+        mode: plan.adaptation.mode, factor: plan.adaptation.factor, usedCycles: plan.adaptation.usedCycles, lighter: Boolean(input.lighter),
+        optionalMinutes: plan.adaptation.optionalMinutes, headline: plan.adaptation.headline, reasons: plan.adaptation.reasons,
+        waiting: plan.adaptation.waiting.length, waitingWork: plan.adaptation.waiting.slice(0, 8),
+        ahead: plan.adaptation.reconciliation?.summary ?? null } },
   }
   const base = {
     user_id: userId, cycle_id: state.cycle.id, closure_kind: closureKind, no_paper_reason: noPaperReason,
@@ -661,7 +687,7 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
     next: {
       week: { startDate: week.startDate, endDate: week.endDate, days: week.days },
       placementDates: week.days.filter(d => d >= todayInZone(week.timezone, now)),
-      days: groupByDay(allRows), taskCount: allRows.length, paper: describePaper(reducedPlan.paper, rows), revision: describeRevision(reducedPlan.revision), adaptation: reducedPlan.adaptation, mock: mockProposal, recovery, extraTime, plannedBreak: input.plannedBreak === true,
+      days: groupByDay(allRows), taskCount: allRows.length, paper: describePaper(plan.paper, rows), revision: describeRevision(plan.revision), adaptation: plan.adaptation, mock: mockProposal, recovery, extraTime, plannedBreak: input.plannedBreak === true,
     },
     classFollowUp: { placed: carried.placed, waiting: carried.waiting },
   }
@@ -670,6 +696,22 @@ async function prepareWeeklyTransition(userId: string, input: PreviewInput, now:
 export type AcceptResult =
   | { ok: true; closedCycleId: string; nextCycleId: string; alreadyClosed: boolean; continued: number }
   | { ok: false; code: 'stale' | 'unavailable' | 'already_closed' | 'access' | 'not_found' | 'invalid' | 'failed'; message: string }
+
+/**
+ * Why the command refused: a changed source, or (source unchanged) planned time that no longer fits. Logged with both tokens, ids and times only.
+ * The command already confirmed the draft is the caller's. A failed read keeps the general wording.
+ */
+async function staleReason(draftId: string): Promise<string> {
+  const changed = 'Your week changed after this was prepared.'
+  try {
+    const { data: d } = await createAdminClient().from('weekly_transition_drafts').select('user_id, cycle_id, source_version, created_at, proposal').eq('id', draftId).maybeSingle().throwOnError()
+    if (!d) return changed
+    const current = await sourceVersion(d.user_id as string, d.cycle_id as string)
+    const unchanged = current === d.source_version
+    console.warn('[weekly-review] stale_refusal', JSON.stringify({ draftId, cycleId: d.cycle_id, guard: current === null ? 'unknown' : unchanged ? 'time_fit' : 'source_changed', savedSource: d.source_version, currentSource: current, preparedAt: d.created_at, refusedAt: new Date().toISOString(), nextWeek: (d.proposal as { next?: { starts_at_local?: string } } | null)?.next?.starts_at_local ?? null }))
+    return unchanged ? 'Some of the time this plan used has passed or is now taken.' : changed
+  } catch { return changed }
+}
 
 /**
  * The one mutation. `db` must be the caller's own session client so the command's auth.uid() checks are the
@@ -692,7 +734,7 @@ export async function acceptWeeklyTransition(db: SupabaseClient, draftId: string
   if (r?.ok && r.closedCycleId && r.nextCycleId) {
     return { ok: true, closedCycleId: r.closedCycleId, nextCycleId: r.nextCycleId, alreadyClosed: Boolean(r.alreadyClosed), continued: r.continued ?? 0 }
   }
-  if (r?.code === 'STALE_PROPOSAL') return { ok: false, code: 'stale', message: 'Your week changed after this was prepared. Review it again; your answers are kept.' }
+  if (r?.code === 'STALE_PROPOSAL') return { ok: false, code: 'stale', message: `${await staleReason(draftId)} Review it again; your answers are kept.` }
   if (r?.code === 'DRAFT_UNAVAILABLE') return { ok: false, code: 'unavailable', message: 'This review has expired. Prepare it again.' }
   if (r?.code === 'ALREADY_CLOSED') return { ok: false, code: 'already_closed', message: 'This week was already closed with a different review.' }
   return { ok: false, code: 'failed', message: 'Save not confirmed. Check your current week before trying again.' }

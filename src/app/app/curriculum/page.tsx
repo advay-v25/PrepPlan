@@ -129,7 +129,7 @@ async function CurriculumContent({ searchParams }: CurriculumProps) {
           position={position}
           mockPrep={await mockPrep}
           recovery={await recoveryP}
-          next={next?.destination ? { title: next.title, href: next.destination, label: next.actionLabel ?? 'Open' } : null}
+          next={next?.destination ? { title: next.title, why: next.rationale, href: next.destination, label: next.actionLabel ?? 'Open' } : null}
           classLed={active.input.route !== 'self_study' && !active.input.classesCompletedDate}
           pace={active.input.observedMinutesPerEffortUnit ?? null}
           topics={(topics ?? []).map(t => ({

@@ -91,6 +91,8 @@ test('continuity, the unplaced remainder, the selected report, the exam boundary
     const ac = await json(await page.request.post(`/api/mock-reports/${R.old}/recovery`, { data: { mode: 'accept', selection, fingerprint: pv.body.fingerprint, key: randomUUID(), reportVersion: 1 } }))
     expect(ac.body.ok).toBe(true); T = ac.body.taskIds
   })
+  /** A week opened by a review ends on Sunday, so late in a week it holds too few study days for what follows: this owned student's open week gets three more. */
+  const leaveStudyDays = async () => { await db.from('planning_cycles').update({ ends_at_local: addDays(today, 3) }).eq('user_id', A.id).eq('status', 'active').lt('ends_at_local', addDays(today, 3)).throwOnError() }
   await rec.api('seed: both sittings are finished through the task API, then the week closes through the REAL weekly command (cycle dates moved into the past) and full windows return', async () => {
     for (const id of T) { const rev = (await db.from('plan_blocks').select('revision').eq('id', id).single()).data!.revision; expect((await page.request.patch(`/api/tasks/${id}`, { data: { action: 'execution', execution: 'completed', actualDurationMinutes: 30, expectedRevision: rev } })).status()).toBe(200) }
     const start = addDays(weekStart, -7), end = addDays(start, 6)
@@ -98,7 +100,7 @@ test('continuity, the unplaced remainder, the selected report, the exam boundary
     for (const id of T) await db.from('plan_blocks').update({ local_date: addDays(start, 2), day: addDays(start, 2) }).eq('id', id).throwOnError()
     const p = await json(await page.request.post('/api/weekly-review/preview', { data: { cycleId: cyc.id, choices: {}, acknowledgeNoPaper: true } })); expect(p.body.ok).toBe(true)
     expect((await json(await page.request.post('/api/weekly-review/accept', { data: { draftId: p.body.draftId } }))).body.ok).toBe(true)
-    await windowsOf(A.id, allDays)
+    await windowsOf(A.id, allDays); await leaveStudyDays()
   })
   const base = await counts(A.id)
 
@@ -131,6 +133,7 @@ test('continuity, the unplaced remainder, the selected report, the exam boundary
     const p = await json(await page.request.post('/api/weekly-review/preview', { data: { cycleId: c2, choices: { [id]: { happened: 'partial', next: 'continue', estimateMinutes: 20 } }, acknowledgeNoPaper: true } })); expect(p.body.ok).toBe(true)
     const acc = await json(await page.request.post('/api/weekly-review/accept', { data: { draftId: p.body.draftId } }))
     expect(acc.body.continued, `accept: ${JSON.stringify(acc.body).slice(0, 400)}`).toBe(1)
+    await leaveStudyDays()
   })
   await rec.browser('the continuation keeps the report provenance; its drawer says what it continues; the original keeps its own week and 10 reported minutes', async () => {
     const succ = (await db.from('plan_blocks').select('id, local_date, source_report_id, duration_minutes').eq('continued_from_task_id', T[2]).single()).data!

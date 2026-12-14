@@ -47,6 +47,18 @@ export function selectNextAction(state: OperatingState): ActionableDecision {
     }
   }
 
+  // 2.2 Once the exam is sat, passed or today, no study step is "next". Home, Roadmap, Exam and Coach all read this.
+  const exam = state.exam
+  if (exam && ['sat', 'awaiting_status', 'exam_day'].includes(exam.phase)) {
+    const [code, title, actionLabel] = exam.phase === 'sat' ? ['exam_sat' as const, 'Study is paused', 'Open the exam page']
+      : exam.phase === 'exam_day' ? ['exam_day' as const, 'Your exam is today', 'Open the exam page']
+      : ['confirm_exam' as const, 'Did you sit the exam?', 'Tell us what happened']
+    return {
+      id: code, revision: 0, availability: 'available', destination: '/app/exam', permittedCommands: [], code, title, actionLabel,
+      rationale: exam.note, scope: 'Exam', timing: 'Now', expectedDurationMinutes: null,
+    }
+  }
+
   // 2.5 Setup required
   if (state.activation === 'preview_required' || state.activation === 'acceptance_required') {
     return {

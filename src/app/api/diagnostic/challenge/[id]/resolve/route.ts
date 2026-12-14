@@ -1,8 +1,7 @@
 import { routeFailure } from '../../../../../../lib/ops/routeFailure'
 import { NextResponse } from 'next/server'
 import { createClient } from '../../../../../../lib/supabase/server'
-import { createAdminClient } from '../../../../../../lib/supabase/admin'
-import { checkIsReviewer } from '../../../../../../lib/diagnostic/reviewAccess'
+import { reviewerRoute } from '../../../../../../lib/diagnostic/reviewApi'
 
 /**
  * Authorized reviewer resolution of an item challenge.
@@ -11,9 +10,9 @@ import { checkIsReviewer } from '../../../../../../lib/diagnostic/reviewAccess'
  * and reconciles dependent repair threads/proposals atomically via RPC.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
+  const auth = await reviewerRoute()
+  if (!auth.ok) return auth.response
+  const supabase = auth.supabase
 
   const { id: challengeId } = await params
   const body = await req.json().catch(() => ({} as any))

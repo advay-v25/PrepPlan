@@ -42,7 +42,7 @@ export type StudyWeekContext = {
 }
 
 
-type ClassSeries = { weekdays: Weekday[]; starts_on: string | null; ends_on: string | null }
+export type ClassSeries = { weekdays: Weekday[]; starts_on: string | null; ends_on: string | null }
 /** Every active weekly class series, with its own effective dates. */
 async function classSeries(userId: string): Promise<ClassSeries[]> {
   const data = (await weeklySeries(userId)).filter(r => r.kind === 'class' && r.status === 'active')
@@ -52,16 +52,40 @@ async function classSeries(userId: string): Promise<ClassSeries[]> {
 export function effectiveWeekdays(series: ClassSeries[], date: string): Weekday[] {
   return [...new Set(series.filter(s => (!s.starts_on || s.starts_on <= date) && (!s.ends_on || s.ends_on >= date)).flatMap(s => s.weekdays))]
 }
+const noClassesFrom = (series: ClassSeries[], date: string) => Array.from({ length: 8 }, (_, i) => effectiveWeekdays(series, addDays(date, i))).every(w => w.length === 0)
+/** A student who plans their own order: not class-led or hybrid, or finished with their classes. */
+const studiesAlone = (p: Record<string, any> | null) => (p?.prep_mode !== 'instructor_led' && p?.prep_mode !== 'hybrid') || !!p?.classes_completed_at
+
+/**
+ * Is this the Sunday between two cycles? It is when the cycle before it ended on the Saturday and the student has no classes: it belongs to no cycle,
+ * holds no generated study, and the next plan starts on Monday. Only a Sunday costs a read.
+ */
+export async function betweenCycles(userId: string, date: string): Promise<boolean> {
+  if (weekdayOf(date) !== 0) return false
+  const { data } = await createAdminClient().from('planning_cycles').select('ends_at_local').eq('user_id', userId).lte('starts_at_local', date)
+    .order('ends_at_local', { ascending: false }).limit(1).maybeSingle().throwOnError()
+  if (data?.ends_at_local !== addDays(date, -1)) return false
+  return studiesAlone(await profileRow(userId)) && noClassesFrom(await classSeries(userId), date)
+}
+
+/** The cycle that a plan made from `date` goes into: the one holding it, or Monday's when `date` is the Sunday between two cycles. */
+export async function planningWeekFor(userId: string, date: string): Promise<StudyWeek> {
+  return weekForDate(userId, (await betweenCycles(userId, date)) ? addDays(date, 1) : date)
+}
+
 /**
  * The cycle for a date beyond every known cycle, chained forward from the end of the last accepted or current one (`known`).
  * A cycle closes the day before the next class that STARTS a cycle under the schedule in force on that class day (founder decision §19): in steady
  * state that is seven days, but the first cycle affected by a class-pattern change closes before the next class of the changed schedule even when
- * that makes it shorter than seven days. Consecutive cycles never overlap or leave a gap, and self-study (no class days) keeps Monday-start cycles.
+ * that makes it shorter than seven days. Consecutive cycles never overlap, self-study (no class days) keeps Monday-start cycles, and the only gap is the
+ * Sunday after a cycle that ended on a Saturday (see betweenCycles).
  */
 export function prospectiveWeek(series: ClassSeries[], date: string, known: string, timezone: string): StudyWeek {
   const startDayOf = (days: Weekday[]): Weekday => (days.length ? cycleStartClassDay(days) : 1)
   let start = addDays(known, 1)
   for (let guard = 0; guard < 400; guard++) {
+    // Owner decision (7 Dec 2026): with no class in force, the cycle after one ending on a Saturday is the next Monday-Sunday week. That Sunday is in no cycle.
+    if (weekdayOf(start) === 0 && noClassesFrom(series, start)) start = addDays(start, 1)
     let end = start
     for (let n = 0; n < 40; n++, end = addDays(end, 1)) {
       const next = addDays(end, 1)
@@ -98,9 +122,7 @@ async function getStudyWeekContextUncached(
   // The pattern in force on the asked-about local day: a series bounds BOTH ways (it starts on `starts_on`, ends on `ends_on`), so an old series
   // and its successor are never combined and a future pattern does not anchor today.
   const localDate = typeof reference === 'string' ? reference : todayInZone(timezone, now ?? new Date())
-  const classWeekdays = effectiveWeekdays(series, localDate)
-  const nextClassDate = nextClass?.starts_at ? todayInZone(timezone, new Date(nextClass.starts_at as string)) : null
-  let week = resolvePulseWeek({ classWeekdays, nextClassDate, timezone, reference })
+  let week = resolveConfiguredWeek(series, (nextClass?.starts_at ?? null) as string | null, timezone, localDate, reference)
   let initialCycle: InitialCycle | null = null
 
   // Only a "live" lookup (no explicit date asked for) picks the starting cycle; navigating to a date never does.
@@ -148,7 +170,12 @@ async function getStudyWeekContextUncached(
   }
 }
 
-function weekFromCycle(cycle: { starts_at_local: string; ends_at_local: string; timezone: string | null }, resolved: StudyWeek, configuredClasses = false): StudyWeek {
+/** The week the SAVED setup describes, before any accepted cycle overrides it. The setup preview resolves a not-yet-saved setup through the same rule. */
+export function resolveConfiguredWeek(series: ClassSeries[], nextClassStartsAt: string | null, timezone: string, localDate: string, reference?: Date | string): StudyWeek {
+  return resolvePulseWeek({ classWeekdays: effectiveWeekdays(series, localDate), nextClassDate: nextClassStartsAt ? todayInZone(timezone, new Date(nextClassStartsAt)) : null, timezone, reference })
+}
+
+export function weekFromCycle(cycle: { starts_at_local: string; ends_at_local: string; timezone: string | null }, resolved: StudyWeek, configuredClasses = false): StudyWeek {
   const startDate = cycle.starts_at_local, endDate = cycle.ends_at_local
   const n = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000) + 1
   return { startDate, endDate, days: Array.from({ length: n }, (_, i) => addDays(startDate, i)), timezone: cycle.timezone || resolved.timezone,
@@ -178,11 +205,14 @@ async function readWeekForDate(userId: string, date: string): Promise<StudyWeek>
     return weekFromCycle(cycle, ctx.week)
   }
   if (date >= ctx.week.startDate && date <= ctx.week.endDate) return ctx.week
+  // The Sunday between two cycles is shown in its own calendar week, so what is booked or recorded on it stays reachable.
+  if (await betweenCycles(userId, date)) return resolvePulseWeek({ classWeekdays: [], timezone: ctx.timezone, reference: date })
   const series = await classSeries(userId)
   const classWeekdays = effectiveWeekdays(series, date)
   // A variable-class cycle ends on its one confirmed class, which no weekday rule can reproduce: the periods either side
   // are the adjacent seven days, so the displayed range never overlaps or skips the current one.
-  if (classWeekdays.length === 0 && ctx.classLed) {
+  // A student with no classes has no confirmed class to end on: after a cycle that ended on a Saturday theirs is chained by prospectiveWeek.
+  if (classWeekdays.length === 0 && ctx.classLed && !(weekdayOf(ctx.week.endDate) === 6 && studiesAlone(await profileRow(userId)))) {
     return adjacentWeek(ctx.week, date)
   }
   if (date > ctx.week.endDate) {

@@ -37,6 +37,8 @@ const key = () => `cr-${Date.now()}-${++n}-${Math.random().toString(36).slice(2,
 
     // ---------------------------------------------------------------- recovery -------------------------------------------------------
     const dest = String(cycle.ends_at_local) >= addDays(today, 1) && wd(String(cycle.ends_at_local)) !== 2 ? String(cycle.ends_at_local) : addDays(next(addDays(today, 1), 2), 1)
+    // On the week's last day (Monday for these Tuesday/Thursday classes) that destination lies past the week: this owned student's week is extended to hold it.
+    if (String(cycle.ends_at_local) < dest) await admin.from('planning_cycles').update({ ends_at_local: dest }).eq('id', cycle.id).throwOnError()
     const occ = next(addDays(today, 1), 2)
     const win = (await admin.from('availability_windows').select('weekday, start_time, end_time').eq('user_id', S.id).eq('status', 'active')).data ?? []
     const maxWin = Math.max(...win.map(w => (Number(String(w.end_time).slice(0, 2)) * 60 + Number(String(w.end_time).slice(3, 5))) - (Number(String(w.start_time).slice(0, 2)) * 60 + Number(String(w.start_time).slice(3, 5)))))

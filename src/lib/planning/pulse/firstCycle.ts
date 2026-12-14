@@ -15,8 +15,20 @@ import { permitsStudyPortions } from './weekBoundary'
  * This is only for a student who has never had a cycle. An existing student's accepted cycle — even a deliberately
  * empty one — is never moved by it.
  */
-/** Time kept clear after a first-week plan is prepared, so the student can read it and still accept it. A scheduling buffer, not a lifetime. */
+/** Time kept clear after a plan that uses today is prepared, so the student can read it and still accept it. A scheduling buffer, not a lifetime. */
 export const REVIEW_BUFFER_MINUTES = 15
+/** The earliest instant a proposal prepared at `now` plans study from. `now` still decides the date; the database still checks the real clock. */
+export const fitFrom = (now: Date) => new Date(now.getTime() + REVIEW_BUFFER_MINUTES * 60_000)
+/**
+ * Some proposals are not saved: confirming rebuilds them and compares. Their token carries the instant they were fitted from, so a confirmation inside
+ * the buffer rebuilds the SAME plan. A stamp that has passed (or could not have been issued yet) is ignored and the plan is fitted afresh.
+ */
+export const stampReview = (token: string, from: Date) => `${token}.${from.getTime()}`
+export function reviewedFit(stamped: string, now: Date): Date {
+  const at = Number(stamped.split('.')[1])
+  return at > now.getTime() && at <= fitFrom(now).getTime() ? new Date(at) : fitFrom(now)
+}
+export const sameReview = (a: string, b: string) => a.split('.')[0] === b.split('.')[0]
 /** The shortest free stretch a study sitting can be planned into (the planner's own minimum). */
 export const USABLE_GAP_MINUTES = 15
 

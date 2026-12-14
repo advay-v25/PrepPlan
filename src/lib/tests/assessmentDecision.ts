@@ -1,3 +1,4 @@
+import { perRequest } from '../ops/perRequest'
 import { activeCycleId } from '../ops/sharedReads'
 import { createAdminClient } from '../supabase/admin'
 import { getPaperManifestId } from '../planning/pulse/paper'
@@ -168,7 +169,9 @@ export async function findOpenAttempt(userId: string, kind: string, match: { cyc
   return { id: hit.id as string, questions: count ?? 0, timed: hit.time_limit_minutes !== null }
 }
 
-async function names(ids: string[]) {
+/** Shared within one request: a decision names the same readings before and after it knows the shortfalls. */
+const names = perRequest((ids: string[]) => readNames(ids), (ids: string[]) => [...ids].sort().join())
+async function readNames(ids: string[]) {
   if (!ids.length) return new Map<string, string>()
   const { data } = await createAdminClient().from('curriculum_readings').select('id, reading_no, title').in('id', ids).throwOnError()
   return new Map((data ?? []).map(r => [r.id as string, `Reading ${r.reading_no}: ${r.title}`]))

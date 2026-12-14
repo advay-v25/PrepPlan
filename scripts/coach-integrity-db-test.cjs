@@ -1,14 +1,12 @@
 /** Coach slice 2 on the REAL schema: payload-bound turn keys, lease fencing, the model-call budget, atomic Clear, and the atomic single-task move.
- *  Throwaway students removed by recorded id.   npm run coach:integrity:db:test -- --confirm-target=<project-ref> */
-const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict')
-const { Client } = require('pg'); const { parse } = require('dotenv')
-const { configuration } = require('./lib/migrations.cjs')
+ *  Throwaway students removed by recorded id.   npm run coach:integrity:db:test:local   (throwaway loopback Postgres)
+ *  npm run coach:integrity:db:test -- --confirm-target=<project-ref>   (the confirmed disposable project) */
+const assert = require('node:assert/strict')
+const { Client } = require('pg')
+const { openStage } = require('./lib/stage.cjs')
 
 async function main(args = process.argv.slice(2)) {
-  const root = path.resolve(__dirname, '..'), env = parse(fs.readFileSync(path.join(root, '.env.staging.local')))
-  const cfg = configuration(['--env=staging', '--dry-run'], env)
-  if (!env.E2E_CONFIRMED_DISPOSABLE_PROJECT_REF || env.E2E_CONFIRMED_DISPOSABLE_PROJECT_REF !== cfg.identity) throw Error('Not the user-confirmed disposable project; refusing.')
-  if (!args.includes(`--confirm-target=${cfg.identity}`)) throw Error(`Pass --confirm-target=${cfg.identity}.`)
+  const stage = await openStage(args), cfg = stage.cfg; global.__stage = stage
   setTimeout(() => { console.error('Stopped: deadline reached (fixtures may remain; re-run to clean).'); process.exit(2) }, 170000).unref()
   const mk = () => new Client({ ...cfg.connection, connectionTimeoutMillis: 45000, keepAlive: true, query_timeout: 60000 })
   const a = mk(); await a.connect(); const pool = []; let n = 0
@@ -26,7 +24,9 @@ async function main(args = process.argv.slice(2)) {
     await a.query('insert into auth.users (id,email,email_confirmed_at) values ($1,$2,now())', [id, `ci-${tag}-${users.length}@example.invalid`])
     await a.query('insert into public.profiles (id) values ($1) on conflict (id) do nothing', [id]); await a.query("update public.profiles set onboarding_status='complete' where id=$1", [id])
     const cyc = await one(a, 'select gen_random_uuid()'); cycles.push(cyc)
-    await a.query("insert into public.planning_cycles (id,user_id,starts_at,ends_at,starts_at_local,ends_at_local,timezone,status) values ($1,$2,now(),now()+interval '9 days',current_date,current_date+8,'UTC','active')", [cyc, id])
+    await a.query("insert into public.planning_cycles (id,user_id,starts_at,ends_at,starts_at_local,ends_at_local,timezone,status) values ($1,$2,now()-interval '2 days',now()+interval '9 days',current_date-2,current_date+8,'UTC','active')", [cyc, id])
+    // Study windows on every weekday: a day-only placement is accepted only where the sitting has room.
+    await a.query("insert into public.availability_windows (user_id,weekday,start_time,end_time,status) select $1, d, '06:00', '22:00', 'active' from generate_series(0,6) d", [id])
     return { id, cyc }
   }
   const day = async k => (await one(a, `select (current_date + $1::int)::text`, [k]))
@@ -96,15 +96,21 @@ async function main(args = process.argv.slice(2)) {
     ok('a repeat is the same outcome and writes nothing', r1b.ok && r1b.replayed && (await moved(t1)) === 1)
 
     const t2 = await task(s, 'b'), p2 = await propose(s, t2, to, null)
-    ok('a day-only placement keeps no clock time and says so', (await confirm(a, s.id, p2)).ok && (await row(t2)).placement === 'day_preferred' && (await row(t2)).starts_at === null)
+    const dayOnly = await confirm(a, s.id, p2)
+    ok('a day-only placement keeps no clock time and says so', dayOnly.ok && (await row(t2)).placement === 'day_preferred' && (await row(t2)).starts_at === null, JSON.stringify(dayOnly))
 
     const stale = async (name, id, mutate, reason) => { const before = await row(id), pid = await propose(s, id, to, null); if (mutate) await mutate(); const r = await confirm(a, s.id, pid)
       ok(name, r.ok === false && r.code === 'STALE' && r.reason === reason && (await status(pid)) === 'stale' && (await moved(id)) === 0 && JSON.stringify((await row(id)).d) === JSON.stringify(before.d), JSON.stringify(r)) }
+    const roomless = await student(), t2b = await task(roomless, 'nr')
+    await a.query('delete from public.availability_windows where user_id=$1', [roomless.id])
+    const noRoom = await confirm(a, roomless.id, await propose(roomless, t2b, to, null))
+    ok('a day with no study time refuses a day-only placement and moves nothing', noRoom.ok === false && noRoom.reason === 'no_room' && (await moved(t2b)) === 0, JSON.stringify(noRoom))
     const t3 = await task(s, 'c'); await stale('a task edited after the preview makes it stale', t3, () => a.query("update public.plan_blocks set title='edited elsewhere' where id=$1", [t3]), 'task_changed')
     const t4 = await task(s, 'd', { execution: 'in_progress' }); await stale('started work is not moved', t4, null, 'task_not_movable')
     const t5 = await task(s, 'e'); await stale('recorded or continued work is not moved', t5, async () => { try { const c2 = await one(a, 'select gen_random_uuid()'); await a.query("insert into public.planning_cycles (id,user_id,starts_at,ends_at,starts_at_local,ends_at_local,timezone,status) values ($1,$2,now()+interval '9 days',now()+interval '17 days',current_date+9,current_date+16,'UTC','closed')", [c2, s.id]).catch(() => a.query("insert into public.planning_cycles (id,user_id,starts_at,ends_at,starts_at_local,ends_at_local,timezone,status) values ($1,$2,now()+interval '9 days',now()+interval '17 days',current_date+9,current_date+16,'UTC','closed')", [c2, s.id])); await a.query('BEGIN'); await a.query("select set_config('roadmap.continuation_command','on',true)"); await a.query("insert into public.plan_blocks (id,user_id,cycle_id,title,detail,task_type,origin,priority,placement,execution,local_date,day,duration_minutes,duration,created_by,continued_from_task_id) values ($1,$2,$3,'next','d','study','planner','core','day_preferred','not_started',current_date+10,(current_date+10)::text,30,'30','algorithm',$4)", [`ci-${tag}-e2`, s.id, c2, t5]); await a.query('COMMIT'); blocks.push(`ci-${tag}-e2`) } catch (e) { await a.query('ROLLBACK'); throw e } }, 'continued')
     const t6 = await task(s, 'f'), pastP = await propose(s, t6, await day(-1), null)
-    ok('a past day is refused', (await confirm(a, s.id, pastP)).reason === 'past_day' && (await moved(t6)) === 0)
+    const past = await confirm(a, s.id, pastP)
+    ok('a past day is refused', past.reason === 'past_day' && (await moved(t6)) === 0, JSON.stringify(past))
     const t7 = await task(s, 'g'), farP = await propose(s, t7, await day(30), null)
     ok('a day outside the cycle is refused (the weekly review carries work across)', (await confirm(a, s.id, farP)).reason === 'outside_cycle' && (await moved(t7)) === 0)
     const t8 = await task(s, 'h'), t9 = await task(s, 'i', { offset: 2, starts: await at(2, '18:30') }), clashP = await propose(s, t8, to, slot)
@@ -130,10 +136,25 @@ async function main(args = process.argv.slice(2)) {
     // Confirm vs a concurrent edit of the same task: either the edit lands first (stale, no move) or the move lands first; never a move of an edited task.
     for (let i = 0; i < 4; i++) {
       const t = await task(s, `n${i}`), p = await propose(s, t, to, null), [c1, c2] = [await conn(), await conn()]
-      const wait = ms => new Promise(r => setTimeout(r, ms)), lag = [0, 10, 120, 300][i], edit = () => c2.query("update public.plan_blocks set title='edited' where id=$1", [t]), conf = () => confirm(c1, s.id, p).catch(() => null)
+      // The edit takes the student's planning lock before the row, as every task command does.
+      const wait = ms => new Promise(r => setTimeout(r, ms)), lag = [0, 10, 120, 300][i], conf = () => confirm(c1, s.id, p).catch(() => null)
+      const edit = async () => { await c2.query('BEGIN'); try { await c2.query('select public.scope_lock($1)', [s.id]); await c2.query("update public.plan_blocks set title='edited' where id=$1", [t]); await c2.query('COMMIT') } catch (e) { await c2.query('ROLLBACK'); throw e } }
       await Promise.all(i < 2 ? [conf(), wait(lag).then(edit)] : [edit(), wait(lag).then(conf)])
       const st = await status(p), x = await row(t)
       ok(`edit/confirm race ${i + 1}: ${st}, consistent`, (st === 'executed' && x.d === to && (await moved(t)) === 1) || (st === 'stale' && x.d !== to && (await moved(t)) === 0), `${st} ${x.d}`)
+    }
+
+    // A direct row write takes the two locks the other way round. Held open on both sides, Postgres rolls exactly one back whole, and running it again is safe.
+    {
+      const t = await task(s, 'dl'), p = await propose(s, t, to, null), [c1, c2] = [await conn(), await conn()]
+      await c1.query('BEGIN'); await c1.query('select public.scope_lock($1)', [s.id])
+      const direct = c2.query("update public.plan_blocks set title='direct' where id=$1", [t]).then(() => null, e => e.code)
+      await new Promise(r => setTimeout(r, 300))                                                   // the direct write now holds the row and waits for the lock
+      const command = c1.query("update public.plan_blocks set title='command' where id=$1", [t]).then(() => null, e => e.code)
+      const first = await Promise.race([command, direct]); const commandCode = await command; await c1.query(commandCode ? 'ROLLBACK' : 'COMMIT'); const codes = [await direct, commandCode]
+      ok('opposite lock orders end in exactly one rolled-back writer (40P01), the other committed', codes.filter(c => c === '40P01').length === 1 && codes.filter(c => c === null).length === 1, JSON.stringify([first, codes]))
+      const again = await confirm(a, s.id, p)
+      ok('confirming after it is a whole outcome: the proposal is stale against the edited task and nothing moved', again.ok === false && again.reason === 'task_changed' && (await moved(t)) === 0, JSON.stringify(again))
     }
 
     // Confirm vs Clear, both orders in parallel: an executed proposal is retained; a cleared one never moved anything.
@@ -153,7 +174,7 @@ async function main(args = process.argv.slice(2)) {
   async function cleanup() {
     await a.query('delete from public.coach_model_calls where user_id = any($1)', [users]); await a.query('delete from public.coach_proposals where user_id = any($1)', [users]); await a.query('delete from public.coach_messages where user_id = any($1)', [users])
     await a.query('delete from public.task_events where user_id = any($1)', [users])   // plan blocks and cycles go with the profile (a nested cascade is the one deletion the continuation guard allows)
-    await a.query('delete from public.profiles where id = any($1)', [users]); await a.query('delete from auth.users where id = any($1)', [users])
+    await a.query('delete from public.availability_windows where user_id = any($1)', [users]); await a.query('delete from public.profiles where id = any($1)', [users]); await a.query('delete from auth.users where id = any($1)', [users])
   }
 }
-main().catch(e => { console.error(e.message ?? e); process.exit(1) })
+main().then(() => global.__stage?.stop()).catch(async e => { console.error('FAILED:', e.message ?? e); await global.__stage?.stop(); process.exit(1) })

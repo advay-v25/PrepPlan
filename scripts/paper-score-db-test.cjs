@@ -58,6 +58,17 @@ async function main(args = process.argv.slice(2)) {
     const f2b = await fin(s2, r2.attemptId)
     ok('a repeat submit is the same receipt (no second write)', f2b.ok === true && f2b.alreadyScored === true)
 
+    console.log('\nRights withdrawn after a paper was frozen')
+    {
+      const s3 = await student(), r3 = await reserve(a, s3, 'ps-withdrawn', grp(0))
+      await answer(r3.attemptId, s3, grp(0).slice(0, 2), true); await a.query("update public.assessment_attempts set status='in_progress' where id=$1", [r3.attemptId])
+      await a.query('update public.content_rights set revoked_at = now() where item_id = $1', [grp(0)[0]])
+      const f3 = await fin(s3, r3.attemptId)
+      ok('the frozen paper still scores for the student (history is kept)', f3.ok === true && (await attempt(r3.attemptId)).score === 25, JSON.stringify(f3))
+      ok('...but it counts as practice: no new validated evidence from a withdrawn question', f3.mode === 'practice' && (await count("select count(*) from public.evidence_events where attempt_id=$1 and evidence_mode = 'evidence'", [r3.attemptId])) === 0, JSON.stringify(f3))
+      await a.query('update public.content_rights set revoked_at = null where item_id = $1', [grp(0)[0]])
+    }
+
     console.log('\nHistorical forms keep their policy')
     const s3 = await student(), r3 = await reserve(a, s3, 'ps3', grp(2))
     await a.query("update public.assessment_forms set scoring_policy='1.0' where id=(select form_id from public.assessment_attempts where id=$1)", [r3.attemptId])

@@ -17,6 +17,22 @@ This is an implementation map. Test outcomes belong to the final evidence record
 
 Setup writes require the version read by the editor. Optional fields are not cleared by omission. After an unconfirmed response, reload the saved setup before another edit; a stale retry cannot silently overwrite a concurrent change. A missing impact comparison cannot be reconstructed from the new state alone: the receipt says so and links to the current Calendar, rather than fabricating a before-and-after result.
 
+## Phase 8: what is reviewed before saving (30 November 2026)
+
+A completed student with accepted sessions sees the effect **before** a plan-affecting save. The preview runs the real save command inside a database transaction that is always rolled back (`preview_setup_change`, migration `20270216`), so it has the save's validation, version check and refusals and writes nothing. It appears only when something measurable changes: the study week, study time left this week, days that no longer fit, accepted sessions longer than a lowered sitting limit, or sessions on or after a moved exam date. Affected sessions are named. Confirming sends exactly the previewed answers; if the saved effect differs from the previewed one, it is shown again.
+
+| Field | Review before saving | Changes immediately on save | Where the student sees it |
+| --- | --- | --- | --- |
+| Display name | No (no plan effect) | Name | Settings, Home, navigation |
+| Exam target, booked date, time zone | Yes | Target, roadmap horizon, countdown; open drafts go stale. No task moves | Home, Exam, Curriculum Roadmap, Coach, Calendar |
+| Route and class pattern | Yes | Class series and prospective week boundary. The accepted week keeps its dates | Calendar, Home, Roadmap, weekly review |
+| Classes finished / undo | Yes, every time (also says when nothing accepted is affected) | The series this action ends or restores | Settings, Calendar, Roadmap |
+| Study windows, commitments, sitting limit | Yes | Inputs for new plans; open drafts go stale. Longer accepted sessions stay and are named | Calendar, next plan preview, weekly review |
+| Position, coverage, mock context | Yes, when it changes study time (for example a timed mock booking) | Self-reported scope and priorities | Curriculum, Roadmap, Tests, Coach |
+| Reminder choices | No (no plan effect) | Opt-ins and quiet hours; jobs re-synchronised | Settings |
+
+If the preview cannot be read (including before the migration is applied), nothing is saved and the student may choose "Save without a preview". A first-time setup, and a week with nothing planned, save directly. A lost preview reply says nothing was saved; a lost save reply says the outcome is unconfirmed.
+
 ## Page and action ownership
 
 | Entry | Read / command ownership | Connected outcome |

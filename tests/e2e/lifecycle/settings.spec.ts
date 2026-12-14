@@ -5,7 +5,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import ICAL from 'ical.js'
-import { createStudent, classLedPersona } from '../../../scripts/lib/e2eSession'
+import { createStudent, classLedPersona, CLASS_ENDS_ON } from '../../../scripts/lib/e2eSession'
 import { admin, login, noHorizontalOverflow, recorder, RUN } from './helpers'
 import { scopedErrors } from './scopedErrors'
 
@@ -133,6 +133,18 @@ test('Reminders: load failure recovers, explicit Save, atomic patch survives a l
     const row = (await db.from('reminder_prefs').select('weekly_review_reminders, quiet_start').eq('user_id', S.id)).data!
     expect(row.length).toBe(1); expect(row[0].weekly_review_reminders).toBe(true); expect(String(row[0].quiet_start).slice(0, 5)).toBe('22:30')
   }))
+  await rec.browser('the two reminders are separate choices: opting out of one survives a reload and leaves the other on', async () => {
+    const mock = page.getByLabel('Email me the evening before a mock or rehearsal'), review = page.getByLabel('Email me when my weekly review is ready')
+    const save = async () => { await page.getByRole('button', { name: 'Save reminder choices' }).click(); await expect(page.getByText(/^Saved/).first()).toBeVisible() }
+    const row = async () => (await db.from('reminder_prefs').select('assessment_reminders, weekly_review_reminders').eq('user_id', S.id).single()).data!
+    await mock.check(); await save()
+    await review.uncheck(); await save(); await page.reload()
+    await expect(mock).toBeChecked(); await expect(review).not.toBeChecked()
+    expect(await row()).toEqual({ assessment_reminders: true, weekly_review_reminders: false })
+    await mock.uncheck(); await save(); await page.reload()
+    await expect(mock).not.toBeChecked(); expect(await row()).toEqual({ assessment_reminders: false, weekly_review_reminders: false })
+    expect((await db.from('reminder_jobs').select('id').eq('user_id', S.id).in('status', ['pending', 'sending'])).data).toEqual([])
+  })
   await noHorizontalOverflow(page)
 })
 
@@ -188,7 +200,62 @@ test('Two tabs edit the same setup: the stale tab is refused with its input kept
   await rec.browser('after a reload the editor shows the other tab\'s saved windows and the next Save commits (one more version)', async () => {
     await page.reload(); await expect(page.getByRole('textbox', { name: 'Tuesday start' })).toHaveValue('07:00')
     await page.getByRole('textbox', { name: 'Tuesday start' }).fill('07:30'); await page.getByRole('button', { name: 'Save' }).click()
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect.poll(async () => (await db.from('profiles').select('onboarding_context_version').eq('id', S.id).single()).data!.onboarding_context_version, { timeout: 20_000 }).toBe(v0 + 2)
+  })
+})
+
+test('A setup edit is previewed before it is saved: nothing is written until the student confirms, and the input survives', async ({ page }) => {
+  const s = await createStudent(db, `spv${RUN}`, { onboard: true, register: id => owned.push(id) })
+  const version = async () => (await db.from('profiles').select('onboarding_context_version').eq('id', s.id).single()).data!.onboarding_context_version as number
+  const saved = async () => JSON.stringify((await db.from('availability_windows').select('weekday, start_time, end_time').eq('user_id', s.id).eq('status', 'active').order('weekday').order('start_time')).data)
+  await login(page, db, s.email, '/onboarding/week?returnTo=%2Fapp%2Fsettings')
+  const v0 = await version(), before = await saved()
+  const save = page.getByRole('button', { name: 'Save', exact: true }), monday = page.getByRole('textbox', { name: `${new Date().toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'Europe/London' })} start` })   // today's weekday: a Monday window is already behind a mid-week student
+  const original = await monday.inputValue()
+  const limit = async () => { await monday.fill('20:45') }   // Monday keeps a quarter of an hour: planned work no longer fits as it was
+  await rec.browser('Save shows what would change, by name, before anything is written; focus is on the heading', async () => {
+    await limit(); await save.focus(); await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Check before saving' })).toBeFocused()
+    await expect(page.getByText('Nothing is saved yet')).toBeVisible()
+    await expect(page.locator('[data-setup-preview] .ob-impact-row').first()).toBeVisible()
+    await expect(page.locator('[data-setup-preview]').getByText(/Saving moves nothing|study time ahead/).first()).toBeVisible()
+    expect(await version()).toBe(v0); expect(await saved()).toBe(before)
+    await noHorizontalOverflow(page)
+  })
+  await rec.browser('Keep editing returns to the editor with the typed value and focus on Save', async () => {
+    await page.getByRole('button', { name: 'Keep editing' }).click()
+    await expect(monday).toHaveValue('20:45'); await expect(save).toBeFocused()
+    expect(await version()).toBe(v0)
+  })
+  await rec.browser('a lost preview reply says nothing was saved and keeps the input', () => se.expecting([{ label: 'lost preview response', url: /\/api\/onboarding\/week$/, failed: true, min: 1, max: 1 }], async () => {
+    await page.route('**/api/onboarding/week', r => r.abort('failed'))
+    await save.click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Nothing was saved' })).toBeVisible()
+    await page.unroute('**/api/onboarding/week')
+    await expect(monday).toHaveValue('20:45'); expect(await version()).toBe(v0)
+  }))
+  await rec.browser('an unavailable preview says so and offers an explicit save without it', () => se.expecting([{ label: 'injected preview failure', url: /\/api\/onboarding\/week$/, statuses: [503], min: 1, max: 1 }], async () => {
+    await page.route('**/api/onboarding/week', r => r.fulfill({ status: 503, json: { ok: false, code: 'preview_unavailable', message: 'The effect of this change could not be previewed. Nothing was saved.' } }))
+    await save.click()
+    await expect(page.getByRole('alert').filter({ hasText: 'could not be previewed' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save without a preview' })).toBeVisible()
+    expect(await version()).toBe(v0)
+    await page.unroute('**/api/onboarding/week')
+  }))
+  await rec.browser('a confirmed save whose reply is lost is reported unconfirmed, with exactly one commit', () => se.expecting([{ label: 'lost committed setup response', url: /\/api\/onboarding\/week$/, failed: true, min: 1, max: 1 }], async () => {
+    await page.route('**/api/onboarding/week', async r => { if (r.request().postDataJSON()?.preview) return r.continue(); await r.fetch(); await r.abort('failed') })
+    await save.click(); await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'not confirmed whether this saved' })).toBeVisible()
+    await page.unroute('**/api/onboarding/week')
+    await expect(monday).toHaveValue('20:45'); expect(await version()).toBe(v0 + 1); expect(await saved()).not.toBe(before)
+  }))
+  await rec.browser('after a reload the saved value is there; confirming a further previewed change saves it and returns to Settings', async () => {
+    await page.reload(); await expect(monday).toHaveValue('20:45')
+    await monday.fill(original); await save.click()
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await page.waitForURL(url => url.pathname === '/app/settings')
+    expect(await version()).toBe(v0 + 2); expect(await saved()).toBe(before)
   })
 })
 
@@ -204,18 +271,37 @@ test('Class-led: classes finished and undo from Settings, with both downloads pa
     await expect(page.getByText(/accepted week, finished work and class history are unchanged|consolidation and revision/)).toBeVisible()
     await noHorizontalOverflow(page)
   })
-  await rec.browser('marking finished ends the class series (persisted ends_on and flag) and the next calendar download has no future classes', async () => {
+  await rec.browser('the choice is previewed first: nothing is saved, focus moves to the confirmation, and "Keep as it is" returns it to the button', async () => {
+    const before = JSON.stringify(await series())
     await page.getByRole('button', { name: 'Mark my classes as finished' }).click()
+    await expect(page.getByText('Nothing is saved yet.', { exact: false })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Confirm: classes have finished' })).toBeFocused()
+    await noHorizontalOverflow(page)
+    await page.getByRole('button', { name: 'Keep as it is' }).click()
+    await expect(page.getByRole('button', { name: 'Mark my classes as finished' })).toBeFocused()
+    expect(JSON.stringify(await series())).toBe(before)
+  })
+  await rec.browser('marking finished ends the class series (persisted ends_on and flag) and the next calendar download has no future classes; a lost reply is reported as unconfirmed, never as "nothing changed"', () => se.expecting([{ label: 'lost committed classes-finished response', url: /\/api\/profile\/classes-completed$/, failed: true, min: 1, max: 1 }], async () => {
+    // The command commits; its reply never reaches the page. The preview before it goes through.
+    await page.route('**/api/profile/classes-completed', async r => { if (r.request().postDataJSON()?.preview) return r.continue(); await r.fetch(); await r.abort('failed') })
+    await page.getByRole('button', { name: 'Mark my classes as finished' }).click()
+    await page.getByRole('button', { name: 'Confirm: classes have finished' }).click()
+    await expect(page.getByRole('alert').filter({ hasText: 'could not confirm whether this saved' })).toBeVisible()
+    await expect(page.getByText(/Nothing was changed/)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Mark my classes as finished' })).toBeDisabled()   // no blind second choice
+    await page.unroute('**/api/profile/classes-completed')
+    await page.getByRole('button', { name: 'Reload to see the saved setting' }).click()
     await expect(page.getByRole('button', { name: /Undo/ })).toBeVisible()
     const rows = await series(); expect(rows.length).toBe(2); expect(rows.every(r => r.ended_by_completion)).toBe(true)
     const card = page.locator('[data-calendar-export-card]'); await card.getByLabel('Include my classes and fixed commitments').check()
     const from = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10), to = new Date(Date.now() + 17 * 86_400_000).toISOString().slice(0, 10)
     await card.getByLabel('From').fill(from); await card.getByLabel('To').fill(to)
     expect(await parseClasses()).toBe(0)
-  })
+  }))
   await rec.browser('undo restores the series and the download has the classes again', async () => {
-    await page.getByRole('button', { name: /Undo/ }).click(); await expect(page.getByRole('button', { name: 'Mark my classes as finished' })).toBeVisible()
-    const rows = await series(); expect(rows.every(r => !r.ended_by_completion && r.ends_on === '2027-01-01')).toBe(true)
+    await page.getByRole('button', { name: /Undo/ }).click(); await page.getByRole('button', { name: 'Confirm: classes are ongoing' }).click()
+    await expect(page.getByRole('button', { name: 'Mark my classes as finished' })).toBeVisible()
+    const rows = await series(); expect(rows.every(r => !r.ended_by_completion && r.ends_on === CLASS_ENDS_ON)).toBe(true)
     expect(await parseClasses()).toBeGreaterThanOrEqual(2)
   })
   await rec.browser('Home, Calendar, Curriculum, Tests and Coach all still render for this student after both changes', async () => {

@@ -4,6 +4,8 @@ Status: prepared and rehearsed locally; **hosted beta project pending** (see "Ho
 
 ## 1. Environments
 
+> Superseded for project references by the [Phase 9 release record](PHASE-9-RELEASE-RECORD.md): later records name different projects.
+
 | Environment | Project | Purpose | Env file |
 |---|---|---|---|
 | Development / staging | `asylsxszdhlnzewhwtga` (user-confirmed disposable) | Development, fixtures, e2e. **Both `.env.local` and `.env.staging.local` point here, so they do not establish separation.** | `.env.local`, `.env.staging.local` |
@@ -20,7 +22,7 @@ Migration CLI only (`.env.production.local`): `NEXT_PUBLIC_SUPABASE_URL`, `MIGRA
 ## 3. Installation order (fresh beta project)
 
 1. Create the Supabase project (region per owner; PG 17). Note its ref. Create `.env.production.local` from `.env.example` (migration block only).
-2. Auth settings (Supabase dashboard → Authentication): Site URL = the beta origin; Redirect URLs allow-list = `<origin>/auth/callback`, `<origin>/auth/confirm`, `<origin>/update-password` only; email provider SMTP configured; email templates use `{{ .SiteURL }}` links; "Confirm email" ON; Google OAuth OFF unless the owner enables it (the invite gate also applies to it).
+2. Auth settings (Supabase dashboard → Authentication): Site URL = the beta origin; Redirect URLs allow-list = `<origin>/auth/callback` (Google) and `<origin>/auth/verify` (email) only; email provider SMTP configured; email templates use `{{ .SiteURL }}` links; "Confirm email" ON; Google OAuth OFF unless the owner enables it (the invite gate also applies to it).
 3. `node scripts/beta/install-hosted.cjs --confirm-target=<beta-ref>` (preflight; refuses the development project, refuses a non-empty database), then the same with `--apply`. `--apply` installs the pinned baseline **and every later migration** through the checksum runner (the baseline is intentionally historical), and refuses to finish unless the runner then reports 0 pending. `npm run beta:install:rehearse` runs these steps on a throwaway local Postgres (local-only by default; pass `--compare-hosted --confirm-target=<ref>` to opt into a read-only comparison against staging); `beta:upgrade:rehearse` additionally requires the baseline to be older than the checkout.
 4. `npm run migrate -- --env=production --dry-run` → confirm **0 pending** independently; future migrations apply with `--apply --confirm-target=<ref>`.
 5. `node scripts/beta/invite.cjs --env=production --confirm-target=<ref> --mode=invite_only`.

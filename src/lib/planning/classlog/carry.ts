@@ -82,6 +82,8 @@ export async function planOwedClassWork(input: {
   return {
     rows,
     placed: plan.tasks.map(t => ({ title: t.title, date: t.date, minutes: t.minutes })),
-    waiting: plan.carryover.map(c => ({ title: c.title, remainingMinutes: c.remainingMinutes ?? 0, reason: c.reason === 'no_open_day' ? 'No open day in the coming week has room for it.' : 'The coming week does not have enough free time left for all of it.' })),
+    waiting: plan.carryover.map(c => ({ title: c.title, remainingMinutes: c.remainingMinutes ?? 0, reason: c.reason === 'no_open_day' ? 'No study day in the coming week has free time for it after your commitments and the work already planned.'
+      : c.placedMinutes ? 'Only part of it fits after your commitments and the work already planned. The rest stays owed.'
+      : 'No opening in the coming week can take it after your commitments and the work already planned. It stays owed.' })),
   }
 }

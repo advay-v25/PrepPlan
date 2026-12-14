@@ -88,7 +88,10 @@ test('forecast · the same owed work with little time: the unaccepted study chan
     const S = await student(owned, 'fctight')
     // Three short evenings: enough for what is owed, nowhere near enough for the whole first pass.
     await db.from('availability_windows').delete().eq('user_id', S.id).throwOnError()
-    await db.from('availability_windows').insert([1, 3, 5].map(weekday => ({ user_id: S.id, weekday, start_time: '19:00', end_time: '20:30', status: 'active' }))).throwOnError()
+    // The window must not be open while the surfaces are compared: elapsed time rightly shrinks an open one (recovery-status-test, fixed clock).
+    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23' }).format(new Date()))
+    const [from, to] = hour >= 18 && hour < 21 ? ['06:00', '07:30'] : ['19:00', '20:30']
+    await db.from('availability_windows').insert([1, 3, 5].map(weekday => ({ user_id: S.id, weekday, start_time: from, end_time: to, status: 'active' }))).throwOnError()
     await login(page, db, S.email, '/app')
     const before = await rows(S.id)
     const seen = await surfaces(page)

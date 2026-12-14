@@ -2,6 +2,7 @@ import { createAdminClient } from '../supabase/admin'
 import { getActiveRoadmap } from '../curriculum/roadmapService'
 import { loadPlacementContext } from './pulse/generateWeek'
 import { weekForDate } from './schedule'
+import { fitFrom } from './pulse/firstCycle'
 import { todayInZone, utcToZonedParts } from './studyWeek'
 import { occupantsFor } from './taskService'
 import { planClassRecovery, type RecoveryTask } from './classRecoveryPlan'
@@ -86,12 +87,15 @@ async function build(userId: string, cycle: Cycle, changeKey: string, receipt: a
     if (v.error) throw new Error('Could not check the saved proposal.')
     return v.data === null
   }
-  if (existing.data && await valid(existing.data.id)) return asDraft(existing.data as any)
+  // A draft that puts untimed work on its planning day is only good while the time it was fitted from is still ahead; timed starts are checked by the database.
+  const fitted = (d: { draft_json: any }) => now.getTime() < Date.parse(d.draft_json?.fitted_from ?? '') || !(d.draft_json?.moves ?? []).some((m: any) => !m.to_starts && m.to_date === d.draft_json?.planning_date)
+  if (existing.data && fitted(existing.data) && await valid(existing.data.id)) return asDraft(existing.data as any)
   // Anything else still marked ready was built from a source state that no longer exists.
   await admin.from('plan_drafts').update({ status: 'superseded' }).eq('user_id', userId).eq('purpose', RECOVERY_PURPOSE).eq('cycle_id', cycle.id).eq('status', 'ready')
 
   const week = await weekForDate(userId, cycle.starts_at_local)
-  const placement = await loadPlacementContext(userId, week, now)
+  const from = fitFrom(now), fromLocal = utcToZonedParts(from, tz)
+  const placement = await loadPlacementContext(userId, week, from)
   const [blocks, windows, overlaps] = await Promise.all([
     admin.from('plan_blocks').select('id, title, revision, local_date, starts_at, duration_minutes, placement, execution, task_type, priority, lm_id, is_protected_commitment, assessment_scope, learning_activity_id, dependencies')
       .eq('user_id', userId).eq('cycle_id', cycle.id).is('cancelled_at', null).neq('execution', 'cancelled').not('local_date', 'is', null).throwOnError(),
@@ -116,17 +120,16 @@ async function build(userId: string, cycle: Cycle, changeKey: string, receipt: a
   const occupants = await occupantsFor(userId, dates, tz)
   const available: Record<string, number> = {}
   await Promise.all(dates.map(async d => {
-    const r = await admin.rpc('current_week_available_minutes', { p_user: userId, p_date: d, p_zone: tz, p_now: now.toISOString() })
+    const r = await admin.rpc('current_week_available_minutes', { p_user: userId, p_date: d, p_zone: tz, p_now: from.toISOString() })
     if (r.error) throw new Error('Could not read your study time.')
     available[d] = r.data as number
   }))
-  const local = utcToZonedParts(now, tz)
   const plan = planClassRecovery({
     tasks, overlaps: Object.fromEntries((overlaps.data ?? []).map((o: any) => [o.task_id, o.source_title])), today, cycleEnd: cycle.ends_at_local, timezone: tz,
     studyDates: placement.studyDates, available,
     windows: (windows.data ?? []).map(w => ({ weekday: w.weekday as number, start: toMin(w.start_time as string), end: toMin(w.end_time as string) })),
     blockers: occupants.filter(o => o.kind !== 'task').map(o => ({ date: o.date, start: o.start, end: o.start + o.durationMinutes })),
-    earliestToday: local.minutesOfDay,
+    earliestToday: fromLocal.date === today ? fromLocal.minutesOfDay : 24 * 60,   // a buffer that crosses midnight leaves nothing of today
   })
   if (plan.moves.length + plan.unplaced.length + plan.kept.length === 0) return { status: 'nothing_to_review', draft: null }
 
@@ -137,7 +140,7 @@ async function build(userId: string, cycle: Cycle, changeKey: string, receipt: a
   const ins = await admin.from('plan_drafts').insert({
     user_id: userId, purpose: RECOVERY_PURPOSE, status: 'ready', revision: 1, cycle_id: cycle.id, roadmap_id: roadmap?.id ?? null,
     cycle_start_date: cycle.starts_at_local, cycle_end_date: cycle.ends_at_local, timezone: tz, onboarding_context_version: version, context_fingerprint: hash,
-    draft_json: { kind: 'class_recovery', change_key: changeKey, label, planning_date: today, moves: plan.moves, unplaced: plan.unplaced, kept: plan.kept, unchanged: plan.unchanged, receipt: null },
+    draft_json: { kind: 'class_recovery', change_key: changeKey, label, planning_date: today, fitted_from: from.toISOString(), moves: plan.moves, unplaced: plan.unplaced, kept: plan.kept, unchanged: plan.unchanged, receipt: null },
   }).select('id, revision, draft_json').single()
   if (ins.error) {
     if ((ins.error as any).code === '23505') { // a concurrent preparation won the unique index: use its draft

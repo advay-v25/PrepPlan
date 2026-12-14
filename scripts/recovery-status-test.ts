@@ -1,6 +1,7 @@
 /** Catch-up and formal recovery status (pure): owed work counted once, the escalation rule, and the three paths. */
 import { recoveryStatus, RECOVERY, type RecoveryInput } from '../src/lib/planning/recovery/status'
 import { catchUpFit, type CatchUpFit } from '../src/lib/planning/recovery/catchUp'
+import { minutesBetween, remainingWindow } from '../src/lib/planning/pulse/capacity'
 import type { ForecastDay } from '../src/lib/exam/runwayForecast'
 import { firstPassDemand, forecastStudy, spokenFor, type ReadingTask } from '../src/lib/planning/recovery/firstPass'
 import { remainingMinutes, resolveDispositions } from '../src/lib/planning/weeklyReview/dispositions'
@@ -109,5 +110,19 @@ check('a mature student without a mock week is forecast as before', ask().items.
 const heldStatus = recoveryStatus({ ...base, owedMinutes: 120, fit: catchUpFit(days(2, [[1080, 1140]]), [], [piece(120)], none, 45, { items: [{ title: 'Reading A', readingId: 'a', minutes: 60, notBefore: '2027-01-11' }], dailyMinutes: 510, studyFrom: '2027-01-11' }) })
 check('the status says when the held study resumes, and counts only that', /holds broad new study until 2027-01-11/.test(heldStatus.why.join(' ')) && heldStatus.numbers.newStudyMinutes === 60)
 
+{
+  const f = recoveryStatus({ weeks: [], owedMinutes: 600, owedItems: 12, owedWaitingMinutes: 0, revisionMinutesPerWeek: 60, fit: null, weeksLeft: 0, finalWeek: true, chosen: null })
+  check('in the final week unfinished work waits: no path, no catch-up figure to act on, nothing squeezed in', f.finalWeek === true && f.level === 'catching_up' && !f.paths.length && !f.tradeoff && /None of it is squeezed/.test(f.why.join(' ')) && !/weeks kept for mocks/.test(f.why.join(' ')))
+}
+// The 28 Nov 308-vs-313 difference, on a fixed clock: an open study window shrinks as it passes, so the same facts read later leave more waiting.
+{
+  const at = (clock: string) => {
+    const now = new Date(`2026-11-30T${clock}Z`), w = remainingWindow({ start: '19:00', end: '20:30' }, '2026-11-30', 'Europe/London', now)!
+    const days: ForecastDay[] = [{ date: '2026-11-30', week: 1, gaps: [{ start: minutesBetween('00:00', w.start), end: minutesBetween('00:00', w.end) }] }]
+    return catchUpFit(days, [], [], { weeks: [], revisionPerWeek: 0, paperMinutes: 0 }, 120, { items: [{ title: 'Reading', readingId: 'r', minutes: 400 }], dailyMinutes: 400 }).forecast!.newStudy.waiting[0].minutes
+  }
+  const first = at('19:02:00'), again = at('19:02:00'), later = at('19:07:00')
+  check('the same request time gives the same figure; five minutes later in an open window exactly five more minutes wait', first === again && later - first === 5, `${first} ${later}`)
+}
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

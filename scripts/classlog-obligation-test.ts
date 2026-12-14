@@ -24,7 +24,9 @@ const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3141'
 
 async function fresh(tag: string, maxSitting = 45) {
   const persona = await classLedPersona(admin)
-  const S = await createStudent(admin, tag, { onboard: true, onboarding: persona.options, register: id => owned.push(id) })
+  // A class-led week closes the day before its first class, and the rollover below needs a following week with days in it: classes today and in two days.
+  const weekday = new Date(`${todayInZone(TZ)}T12:00:00Z`).getUTCDay()
+  const S = await createStudent(admin, tag, { onboard: true, onboarding: { ...persona.options, classes: [{ weekday }, { weekday: (weekday + 2) % 7 }] }, register: id => owned.push(id) })
   await admin.from('profiles').update({ max_session_minutes: maxSitting }).eq('id', S.id)
   const cyc0 = (await admin.from('planning_cycles').select('id, timezone').eq('user_id', S.id).eq('status', 'active').single()).data!
   const t0 = todayInZone((cyc0.timezone as string) || TZ)
@@ -125,7 +127,13 @@ async function rollOver(F: Fresh, shifted: { n: number }) {
     const r2 = await rollOver(P, shifted)
     const afterFirst = await tasksOf(first.sid, OP)
     const second = afterFirst.filter(t => !have.some(h => h.id === t.id))
-    check('first rollover (no new class log): places what the 25-minute window allows, every sitting at the NEW 20-minute limit', r2.ac.body?.ok === true && second.length >= 1 && second.every(t => t.duration_minutes <= 20), JSON.stringify(r2.pv.body?.classFollowUp))
+    check('first rollover (no new class log): places what the 25-minute window allows, every sitting at the NEW 20-minute limit', r2.ac.body?.ok === true && second.length >= 1 && second.every(t => t.duration_minutes <= 20), JSON.stringify({ followUp: r2.pv.body?.classFollowUp, saturday: (r2.pv.body?.next?.days ?? []).map((d: any) => [d.date, d.items?.map((i: any) => `${i.taskType} ${i.minutes}`)]), placements: r2.pv.body?.next?.placementDates }))
+    // The same 25 minutes are wanted by routine revision. The class work takes them first; revision gets only what is left (5 here: too little).
+    const proposed = (r2.pv.body?.next?.days ?? []).flatMap((d: any) => d.items ?? []) as { title: string; minutes: number }[]
+    const minutesOf = (start: string) => proposed.filter(i => i.title.startsWith(start)).reduce((s, i) => s + i.minutes, 0)
+    check('class follow-up wins the contested slot: it holds the 20 minutes and no routine revision is squeezed in beside it', minutesOf('Consolidate:') === sum(second as any) && minutesOf('Consolidate:') === 20 && minutesOf('Revise:') === 0, JSON.stringify(proposed))
+    check('the proposal says revision gave way to the class work', (r2.pv.body?.displaced ?? []).some((d: any) => d.reason === 'Owed class follow-up comes before routine revision.'), JSON.stringify(r2.pv.body?.displaced))
+    check('and says why the rest of the class work is waiting', (r2.pv.body?.classFollowUp?.waiting ?? []).some((w: any) => w.remainingMinutes > 0 && /after your commitments and the work already planned/.test(w.reason)), JSON.stringify(r2.pv.body?.classFollowUp))
     const stillOwed = (await listOwedClassWork(P.S.id))[0]
     check('the changed limit did not rewrite the obligation: planned stays, owed = planned - allocated exactly', (await itemOf(first.sid, OP)).planned_minutes === plannedP && stillOwed?.remainingMinutes === plannedP - sum(afterFirst as any), JSON.stringify(stillOwed))
     check('ordinals continue 1..n across the weeks with a declared chain, never reusing a number', afterFirst.every((t, i) => t.sitting_ordinal === i + 1) && afterFirst.slice(1).every((t, i) => t.dependencies[0] === afterFirst[i].id))
@@ -191,6 +199,24 @@ async function rollOver(F: Fresh, shifted: { n: number }) {
     check('a reviewed legacy obligation can cross its first week boundary and is stamped atomically', legacyTransition.ac.body?.ok === true
       && (await itemOf(legacy.sid, OL)).planned_minutes === legacyOwed.plannedMinutes
       && sum(legacyTasks as any) === legacyOwed.plannedMinutes, JSON.stringify(legacyTransition.ac.body))
+    // ---------------------------------------------------------------- 5: both outcomes where room is shared or missing ------------------------
+    console.log('\n5. Room for both, then room for neither\n')
+    const R = await fresh('co5', 45)
+    const OR = await bigOutcome(R, 60)
+    await windows(R, 0)
+    const rl = await log(R, R.pending[0], OR)
+    await windows(R, 240)
+    const both = await rollOver(R, shifted)
+    const items5 = (both.pv.body?.next?.days ?? []).flatMap((d: any) => d.items ?? []) as { taskType: string; minutes: number }[]
+    check('with room to spare all the owed class work is placed and revision uses the remaining time', both.ac.body?.ok === true && sum(await tasksOf(rl.sid, OR) as any) === (await itemOf(rl.sid, OR)).planned_minutes && items5.some(i => (i as any).title.startsWith('Revise:')), JSON.stringify(items5))
+    const N = await fresh('co6', 45)
+    const ON = await bigOutcome(N, 60)
+    await windows(N, 0)
+    const nl = await log(N, N.pending[0], ON)
+    await windows(N, 4)
+    const none = await rollOver(N, shifted)
+    const waits = (none.pv.body?.classFollowUp?.waiting ?? []) as { remainingMinutes: number; reason: string }[]
+    check('with no opening that can take it, the class work waits whole, with the reason, and nothing is written for it', none.ac.body?.ok === true && (none.pv.body?.classFollowUp?.placed ?? []).length === 0 && waits.length === 1 && waits[0].remainingMinutes === (await itemOf(nl.sid, ON)).planned_minutes && /after your commitments and the work already planned/.test(waits[0].reason) && (await tasksOf(nl.sid, ON)).length === 0, JSON.stringify(none.pv.body?.classFollowUp))
     check('(proof of the shifts used)', shifted.n >= 4)
     void weekdayOf; void home
   } finally {

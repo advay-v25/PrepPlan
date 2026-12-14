@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '../supabase/admin'
-import { deterministicReply, planLinks, planProposals, type CoachIntent } from './actions'
+import { deterministicReply, examHold, planLinks, planProposals, type CoachIntent } from './actions'
 import { interpret } from './interpret'
 import { interpretWithModel } from './interpretModel'
 import { isAffirmation, mergePending } from './context'
@@ -153,7 +153,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     let promptUsed: string | null = source === 'model_interpreted' ? INTERPRETER_PROMPT_VERSION : null
     const exclusionOnly = intent === 'free' && exclusions.length > 0
     if (exclusionOnly) { fallback = true; fallbackReason = 'exclusion_clarified' }
-    if (intent === 'free' && !exclusionOnly) {
+    if (intent === 'free' && (world.situation.examSat || examHold(world.situation))) { fallback = true; fallbackReason = 'exam_hold' }
+    else if (intent === 'free' && !exclusionOnly) {
       // Earlier refusals and the teaching requests behind them are left out: with them in view the model copied the refusal onto a legitimate study-method question (seen in the browser, 13 Nov).
       const history = (await loadHistory(userId, 8)).slice(0, -1).filter(h => h.role === 'coach' ? !/does not teach|can’t teach the chapter/.test(h.body) && h.intent !== 'teach' : !interpret(h.body).teaching && h.intent !== 'teach').map(h => ({ role: h.role === 'coach' ? 'assistant' as const : 'user' as const, content: h.body }))
       const ctx = buildCoachContext(world.situation, world.band, { proposals: drafts.map(d => d.title), links: links.map(l => l.label) }, [...(world.pack?.unknowns ?? []), ...world.unavailable.map(u => `${u} could not be read`)])
