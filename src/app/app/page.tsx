@@ -80,25 +80,28 @@ async function HomeContent() {
   if (!user) redirect('/login')
 
   const now = new Date()
-  const state = await getCurrentOperatingState(user.id)
-  if (state.activation === 'not_onboarded') redirect('/onboarding')
-
-  const [profileRes, signalsR, weekR, roadmapR, checkpointR, examR] = await Promise.all([
-    supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle(),
-    settle(getSignals(user.id, now)),
-    settle(getStudyWeekContext(user.id, now).then(async ctx => ({ ctx, data: await loadCalendarWeek(user.id, ctx.week) }))),
-    settle(getActiveRoadmap(user.id)),
-    settle(getCheckpointView(user.id, now)),
-    settle(loadExamStatus(user.id, now)),
+  // Everything Home reads starts together: waiting for one loader before asking for the next is what a distant database charges for.
+  const examPromise = loadExamStatus(user.id, now), roadmapPromise = settle(getActiveRoadmap(user.id))
+  const [state, [profileRes, signalsR, weekR, roadmapR, checkpointR, examR, stretchR, progressR, adaptation, recovery]] = await Promise.all([
+    getCurrentOperatingState(user.id),
+    Promise.all([
+      supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle(),
+      settle(getSignals(user.id, now)),
+      settle(getStudyWeekContext(user.id, now).then(async ctx => ({ ctx, data: await loadCalendarWeek(user.id, ctx.week) }))),
+      roadmapPromise,
+      settle(getCheckpointView(user.id, now)),
+      settle(examPromise),
+      // Starts as soon as the exam status is known. A failed status leaves no stretch section (examR says it failed).
+      settle(examPromise.then(s => s.phase !== 'sat' ? loadFinalStretch(user.id, s) : null, () => null)),
+      roadmapPromise.then(r => r.value ? settle(computeProgress(user.id, r.value.roadmap, r.value.input)) : { value: null, failed: false }),
+      getCurrentAdaptation(user.id).catch(() => null),
+      loadRecoveryStatus(user.id).catch(() => 'unavailable' as const),
+    ]),
   ])
+  if (state.activation === 'not_onboarded') redirect('/onboarding')
   const signals = signalsR.value, week = weekR.value, roadmapResult = roadmapR.value, checkpoint = checkpointR.value, examStatus = examR.value
   const sat = examStatus?.phase === 'sat'
-  const stretchR = examStatus && !sat ? await settle(loadFinalStretch(user.id, examStatus)) : { value: null, failed: false }
-  const progressR = roadmapResult ? await settle(computeProgress(user.id, roadmapResult.roadmap, roadmapResult.input)) : { value: null, failed: false }
   const stretch = stretchR.value, progress = progressR.value
-
-  const adaptation = await getCurrentAdaptation(user.id).catch(() => null)
-  const recovery = await loadRecoveryStatus(user.id).catch(() => 'unavailable' as const)
   const name = firstName(profileRes.data?.display_name as string | null)
   const classLed = (state.roadmap?.route === 'coaching' || state.roadmap?.route === 'hybrid') && !!state.identity.classPattern && state.identity.classPattern !== 'none'
   const today = state.today.dateLocal

@@ -4,7 +4,7 @@ import { requireApplicationAccess } from '../../../../../lib/auth/applicationAcc
 import { acceptRepairFollowUp } from '../../../../../lib/repairs/service'
 
 export const dynamic = 'force-dynamic'
-const STATUS = { stale: 409, unavailable: 409, cycle_changed: 409, already_accepted: 409, access: 403, not_found: 404, invalid: 400, failed: 503 } as const
+const STATUS = { stale: 409, time_passed: 409, unavailable: 409, cycle_changed: 409, already_accepted: 409, access: 403, not_found: 404, invalid: 400, failed: 503 } as const
 
 /** Accepts a saved proposal by id + retry key. Never takes task rows. Body: { proposalId, idempotencyKey } */
 export async function POST(request: Request) {

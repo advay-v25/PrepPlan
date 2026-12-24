@@ -1,16 +1,12 @@
 import { SupabaseClient } from '@supabase/supabase-js'
+import { activeCycleRow, profileRow } from '../ops/sharedReads'
 
 export class OperatingStateRepository {
   constructor(private readonly supabase: SupabaseClient, private readonly userId: string) {}
 
+  /** The same per-request profile snapshot the layout and loaders share (a failed read throws). */
   async getProfileAndExam() {
-    const { data, error } = await this.supabase
-      .from('profiles')
-      .select('id, exam_date, exam_window_id, timezone, onboarding_status, class_pattern, week_availability_mode')
-      .eq('id', this.userId)
-      .maybeSingle()
-    if (error) throw error
-    return data
+    return profileRow(this.userId)
   }
 
   /**
@@ -48,15 +44,9 @@ export class OperatingStateRepository {
     return data
   }
 
+  /** Shared per request, like the profile. */
   async getActiveCycle() {
-    const { data, error } = await this.supabase
-      .from('planning_cycles')
-      .select('id, starts_at_local, ends_at_local, status')
-      .eq('user_id', this.userId)
-      .eq('status', 'active')
-      .maybeSingle()
-    if (error) throw error
-    return data
+    return activeCycleRow(this.userId)
   }
 
   async getTodayBlocks(dateLocal: string) {

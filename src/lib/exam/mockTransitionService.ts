@@ -10,7 +10,7 @@ import type { Reserved } from './runwayForecast'
 import { bookedMockDemands, savedEstimates, usableDays } from '../planning/usableTime'
 import { gapsAfterAccepted } from '../planning/pulse/gaps'
 import { addDays, daysBetween, weekdayOf, type StudyWeek } from '../planning/studyWeek'
-import { weekForDate } from '../planning/schedule'
+import { planningWeekFor } from '../planning/schedule'
 import { activeCycleRow } from '../ops/sharedReads'
 import { perRequest, minuteOf } from '../ops/perRequest'
 import { loadExamStatus } from './status'
@@ -51,7 +51,8 @@ async function runwayInputs(userId: string, o: { week: StudyWeek; daysToExam: nu
 async function loadMockTransitionUncached(userId: string, now = new Date(), edited?: MockEstimates | null): Promise<MockTransition> {
   const status = await loadExamStatus(userId, now)
   // A student who has not booked a date still has the sitting the Roadmap plans toward; only a passed, sat or awaiting-status exam has no horizon.
-  if (!['no_date', 'long_horizon', 'final_preparation', 'final_week'].includes(status.phase)) return { available: false, reason: 'Mock timing applies before the exam.' }
+  if (status.phase === 'final_week') return { available: false, reason: 'No new mock is proposed in your final week: there is not time to take, debrief and use one. A mock you already booked stays in Calendar.' }
+  if (!['no_date', 'long_horizon', 'final_preparation'].includes(status.phase)) return { available: false, reason: 'Mock timing applies before the exam.' }
 
   const [active, tracker, weekly, cycle, perUnit, bankCanServe, recovery] = await Promise.all([getActiveRoadmap(userId), getLosTracker(userId, now), weeklyCapacityMinutes(userId).catch(() => null), activeCycleRow(userId), observedMinutesPerEffortUnit(userId).catch(() => null),
     // Can PrepPlan's own bank serve a linked mock at all? When not, the external route is offered instead.
@@ -64,7 +65,7 @@ async function loadMockTransitionUncached(userId: string, now = new Date(), edit
   // The week a mock would be proposed in: the week after the open one, or this week when none is open.
   const today = status.today
   const from = cycle?.ends_at_local ? addDays(String(cycle.ends_at_local), 1) : today
-  const week = await weekForDate(userId, from > today ? from : today)
+  const week = await planningWeekFor(userId, from > today ? from : today)
   const [context, timedBusy, openFlexible] = await Promise.all([loadPlacementContext(userId, week, now), loadTimedBusy(userId, week), loadOpenFlexible(userId, week)])
   const gaps = week.days.flatMap(d => gapsAfterAccepted(context.gapsByDate[d] ?? [], timedBusy[d] ?? [], openFlexible[d] ?? []))
   const largest = gaps.reduce((m, g) => Math.max(m, g.end - g.start), 0)

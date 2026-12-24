@@ -7,6 +7,8 @@ import { readAll } from '../supabase/readAll'
  * `scripts/account-export-schema-test.ts` compares both lists, EXCLUDED_TABLES and the live schema, so new personal data cannot be forgotten.
  */
 export const OWNED_TABLES: Record<string, string[]> = {
+  // Present only for someone the owner authorised to review questions: who they are recorded as, and since when.
+  content_reviewers: ['user_id'],
   adaptive_item_receipts: ['user_id', 'request_key'], adaptive_item_runs: ['id'], planned_log_commands: ['user_id', 'idempotency_key'],
   assessment_attempts: ['id'], assessment_responses: ['id'], attempt_item_progress: ['attempt_id', 'item_id'], attempt_score_adjustments: ['id'], availability_rules: ['id'],
   availability_windows: ['id'], block_scope_confirmations: ['id'], calendar_commitments: ['id'], checkpoint_commands: ['user_id', 'key'], checkpoint_suggestion_tasks: ['user_id', 'checkpoint_id', 'suggestion_id'],
@@ -33,6 +35,7 @@ export const PARENT_OWNED: { table: string; parent: string; fk: string; key: str
 
 /** Tables that reference people or owned rows but are deliberately NOT in the personal download, each with its reason. */
 export const EXCLUDED_TABLES: Record<string, string> = {
+  content_rights: 'The record that content may be used, kept for the bank; it is not data about the account.',
   assessment_forms: 'PrepPlan-built paper forms (shared question content); your attempts and answers are included and name the form by id.',
   beta_invitations: 'Operational admission record; holds the invited address, not study data.',
   onboarding_drafts: 'Operational one-time setup claim; your saved setup is included.',

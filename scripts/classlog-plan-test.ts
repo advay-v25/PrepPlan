@@ -5,7 +5,7 @@ import { parseLogInput } from '../src/lib/planning/classlog/parse'
 import { occurrenceParts } from '../src/lib/planning/classlog/service'
 import { remainingWindow } from '../src/lib/planning/pulse/capacity'
 import { sittingText, sittingSuffix } from '../src/lib/planning/classlog/taskText'
-import { planClassConsolidation, coveredUnits, DAILY_ABSORPTION_CAP_UNITS, type LoggedItem, type OpenDay, type ConsolidationPlan } from '../src/lib/planning/classlog/consolidation'
+import { planClassConsolidation, coveredUnits, owedMinutes, DAILY_ABSORPTION_CAP_UNITS, type LoggedItem, type OpenDay, type ConsolidationPlan } from '../src/lib/planning/classlog/consolidation'
 
 let passed = 0, failed = 0
 const check = (name: string, ok: boolean, detail = '') => { if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; console.log(`  ✗ ${name}${detail ? ' — ' + detail : ''}`) } }
@@ -227,5 +227,6 @@ console.log('\nPhase 1 completion: several ordered sittings of one item on one d
   check('occurrenceParts names the commitment and the ORIGINAL date a key carries', occurrenceParts(`series:${u}:2026-11-08`).commitmentId === u && occurrenceParts(`series:${u}:2026-11-08`).date === '2026-11-08'
     && occurrenceParts(`once:${u}`).date === null && occurrenceParts(`manual:${v}`).commitmentId === null)
 }
+check('a leftover shorter than the shortest task is not owed (a 5-minute task for 3 owed minutes would be refused at the weekly save)', owedMinutes(18, 15) === 0 && owedMinutes(18, 14) === 0 && owedMinutes(18, 13) === 5 && owedMinutes(18, 0) === 18 && owedMinutes(18, 40) === 0)
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

@@ -12,7 +12,7 @@ if (!/^\.next-[\w-]+$/.test(dist ?? '') || !args.length) {
   process.exit(2)
 }
 const root = path.resolve(__dirname, '..')
-const next = path.join(root, 'node_modules', '.bin', 'next')
+const next = path.join(root, 'node_modules', '.bin', 'next')   // run with this node, so the child keeps this process's environment (a shebang drops injected libraries on macOS)
 const lock = path.join(root, '.next-isolated.lock')
 
 const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -29,7 +29,7 @@ const restore = () => {
   if (restored) return
   restored = true
   const { NEXT_DIST_DIR, ...env } = process.env
-  const r = spawnSync(next, ['typegen'], { cwd: root, env, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, [next, 'typegen'], { cwd: root, env, stdio: 'inherit' })
   const ts = path.join(root, 'tsconfig.json')
   const text = fs.readFileSync(ts, 'utf8')
   const clean = text.replace(new RegExp(`,\\n\\s*"${dist.replaceAll('.', '\\.')}/[^"]*"`, 'g'), '')
@@ -38,7 +38,7 @@ const restore = () => {
   if (r.status) console.error('Canonical type regeneration failed; run `npm run types:restore`.')
 }
 
-const child = spawn(next, args, { cwd: root, env: { ...process.env, NEXT_DIST_DIR: dist }, stdio: 'inherit' })
+const child = spawn(process.execPath, [next, ...args], { cwd: root, env: { ...process.env, NEXT_DIST_DIR: dist }, stdio: 'inherit' })
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => child.kill(sig))
 child.on('error', e => { console.error(e.message); restore(); process.exit(1) })
 child.on('exit', (code, signal) => { restore(); process.exit(code ?? (signal ? 1 : 0)) })

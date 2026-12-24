@@ -59,7 +59,7 @@ const bucket = `settings-aging-${Date.now().toString(36)}`
     await pg.query(`create or replace function public.settings_aging_block() returns trigger language plpgsql as $f$ begin if old.user_id = '${S.id}'::uuid then raise exception 'settings aging test: blocked'; end if; return old; end $f$`)
     await pg.query('create trigger settings_aging_block before delete on public.reminder_prefs for each row execute function public.settings_aging_block()'); trigger = true
     const failed = await S.s.post('/api/account/delete', { confirmEmail: email })
-    check("a REAL failure while the cascade runs returns DELETE_FAILED with accountDeleted:false", failed.status === 500 && failed.body.code === 'DELETE_FAILED', JSON.stringify(failed.body))
+    check("a REAL failure while the cascade runs, with the account read back, is reported as not deleted (500 DELETE_FAILED)", failed.status === 500 && failed.body.code === 'DELETE_FAILED' && failed.body.error.startsWith('Your account wasn’t deleted. You can try again.'), JSON.stringify(failed.body))
     check('and the account, preferences, jobs and history are intact', !!(await admin.auth.admin.getUserById(S.id)).data.user && JSON.stringify(await counts()) === JSON.stringify(before))
     const filesAfterFailure = await admin.storage.from(bucket).list(S.id)
     check('owned files were removed before the failed attempt and stay removed (progress is real, the account is not)', (filesAfterFailure.data ?? []).length === 0)
@@ -84,7 +84,7 @@ const bucket = `settings-aging-${Date.now().toString(36)}`
     check('a repeated deletion request is "no longer signed in", never a contradictory success', again.status === 401)
     const hash = (await import('node:crypto')).createHash('sha256').update(S.id).digest('hex')
     const audit = (await admin.from('account_deletions').select('outcome').eq('user_hash', hash)).data ?? []
-    check('the audit holds one failed attempt and one deletion, pseudonymous hash only', audit.map(a => a.outcome).sort().join() === 'deleted,failed')
+    check('the audit holds the confirmed failure and the deletion, pseudonymous hash only', audit.map(a => a.outcome).sort().join() === 'deleted,failed', audit.map(a => a.outcome).join())
     check('the other student is untouched', !!(await admin.auth.admin.getUserById(T.id)).data.user && ((await admin.from('plan_blocks').select('id', { count: 'exact', head: true }).eq('user_id', T.id)).count ?? 0) > 0)
     owned.splice(owned.indexOf(S.id), 1)
   } finally {

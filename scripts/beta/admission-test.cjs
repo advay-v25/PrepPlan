@@ -4,7 +4,8 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const { Client } = require('pg')
 const pg = require('./local-pg.cjs'), { installBaseline } = require('./install.cjs')
 const { configuration, readMigrations, migrate } = require('../lib/migrations.cjs')
-const root = path.resolve(__dirname, '../..'), PORT = 54332
+const { invite } = require('./invite.cjs')
+const root = path.resolve(__dirname, '../..'), PORT = Number(process.env.ADMISSION_PORT || 54332)
 async function main() {
   const dir = pg.tmp(); let n = 0
   const ok = (name, v, d = '') => { assert.ok(v, `${name} ${d}`); n++; console.log(`  ✓ ${name}`) }
@@ -16,8 +17,12 @@ async function main() {
     const files = readMigrations(path.join(root, 'supabase', 'migrations'))
     files.push({ version: '99999999_probe_after_baseline', checksum: 'probe', sql: 'create table public.post_baseline_probe (id int)' })
     const r = await migrate(new Client(cfg.connection), files, cfg)
-    ok('a migration written AFTER the baseline applies through the runner on the installed database', r.pending.length === 1 && r.pending[0] === '99999999_probe_after_baseline', r.pending.join())
+    // Everything written since the baseline was taken applies on top of it, the probe included, and a second run finds nothing pending.
+    ok('every migration written AFTER the baseline applies through the runner on the installed database', r.pending.includes('99999999_probe_after_baseline'), r.pending.slice(-3).join())
+    ok('...and nothing is left pending', (await migrate(new Client(cfg.connection), files, { ...cfg, apply: false })).pending.length === 0)
     const signup = (email, confirmed = false) => c.query('insert into auth.users (email, email_confirmed_at) values ($1, $2) returning id', [email, confirmed ? new Date() : null]).then(x => x.rows[0].id)
+    // Made while sign-up is still open, and left unverified.
+    const signup_open = async (email, confirmed) => { await c.query("update public.beta_settings set value='open' where key='admission'"); const id = await signup(email, confirmed); await c.query("update public.beta_settings set value='invite_only' where key='admission'"); return id }
     const rejects = p => p.then(() => false, e => /NOT_INVITED/.test(e.message))
     const inv = (e, role = 'candidate', days = 7) => c.query('select public.create_beta_invitation($1,$2,$3) r', [e, role, days]).then(x => x.rows[0].r)
     ok('open mode: anyone may sign up (the development default)', !!(await signup('open@example.invalid')))
@@ -35,6 +40,13 @@ async function main() {
     await c.query('update auth.users set email_confirmed_at = now() where id = $1', [rv])
     ok('after verification the reviewer role is granted through the role table', (await c.query("select role from public.user_roles where user_id=$1", [rv])).rows[0]?.role === 'diagnostic_reviewer')
     ok('an open-mode account created earlier is NOT admitted once the beta is invite-only', (await c.query("select public.is_beta_admitted((select id from auth.users where email='open@example.invalid')) a")).rows[0].a === false)
+    // The owner's own account, testers and reviewers may all exist before the switch to invite-only: the operator tool must be able to let them in.
+    const admitted = async email => (await c.query('select public.is_beta_admitted(id) a from auth.users where email = $1', [email])).rows[0].a
+    const older = await signup_open('older@example.invalid', true), unverified = await signup_open('unverified@example.invalid')
+    const invited = await invite(c, 'Older@Example.invalid', 'reviewer', 7)
+    ok('inviting an account that already exists and is verified admits it at once, with the invited role', invited.ok === true && (await admitted('older@example.invalid')) === true && (await c.query('select role from public.user_roles where user_id = $1', [older])).rows[0]?.role === 'diagnostic_reviewer', JSON.stringify(invited))
+    await invite(c, 'unverified@example.invalid', 'candidate', 7)
+    ok('an existing account that never verified its email is still not admitted', (await admitted('unverified@example.invalid')) === false && !!unverified)
     await c.query("insert into public.beta_invitations (email, expires_at, status) values ('late@example.invalid', now() - interval '1 day', 'pending')")
     ok('an expired invitation is refused', await rejects(signup('late@example.invalid')))
     ok('an expired invitation can be replaced by the owner', (await inv('late@example.invalid')).ok === true && !!(await signup('late@example.invalid')))

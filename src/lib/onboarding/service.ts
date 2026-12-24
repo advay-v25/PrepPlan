@@ -6,6 +6,7 @@ import { STEPS, type Step } from './steps'
 import type { OnboardingState } from './state'
 import { bookedDateProblem, isSelectableSitting } from './examWindows'
 import { todayInZone } from '../planning/studyWeek'
+import type { PreviewState } from './planImpact'
 
 /** Throws on a failed Supabase write — a swallowed error means a step that reports success but saved nothing. */
 function must(res: { error: { message: string } | null }, what: string) {
@@ -82,12 +83,18 @@ export async function readCanonicalState(userId: string): Promise<OnboardingStat
   }
 }
 
+/** What a save reports back. With `preview` set, nothing is saved and the resulting planning inputs are returned instead. */
+export type SaveReceipt = { version?: number; preview?: { state?: PreviewState } }
+export class PreviewUnavailableError extends Error {
+  constructor() { super('The effect of this change could not be previewed. Nothing was saved.') }
+}
+
 /**
  * Every setup save goes through here: the change and the setup-version increment are one database transaction (see
  * onboarding_commit_step), so a failure leaves both the setup and its version exactly as they were, and a preview can never be
  * labelled with a version that its inputs do not belong to.
  */
-async function commitStep(userId: string, step: 'exam' | 'route' | 'position' | 'week', args: Record<string, unknown>, what: string, expectedVersion?: unknown, receipt?: { version?: number }): Promise<number> {
+async function commitStep(userId: string, step: 'exam' | 'route' | 'position' | 'week', args: Record<string, unknown>, what: string, expectedVersion?: unknown, receipt?: SaveReceipt): Promise<number> {
   // A completed student's edit carries the setup version its editor read: compared and incremented in ONE transaction under the profile lock
   // (onboarding_commit_step_checked). A first-time setup passes none and keeps the original command.
   const valid = typeof expectedVersion === 'number' && Number.isInteger(expectedVersion) && expectedVersion >= 1
@@ -96,6 +103,16 @@ async function commitStep(userId: string, step: 'exam' | 'route' | 'position' | 
   if (!valid) {
     const st = await createAdminClient().from('profiles').select('onboarding_status').eq('id', userId).maybeSingle(); must(st, 'read setup status')
     if (st.data?.onboarding_status === 'complete') throw new SetupVersionRequiredError(expectedVersion !== undefined && expectedVersion !== null)
+  }
+  // A preview runs this same command, validated the same way, in a transaction that is always rolled back.
+  if (receipt?.preview) {
+    const res = await createAdminClient().rpc('preview_setup_change', { p_user: userId, p_step: step, p_args: args, p_expected: valid ? expectedVersion as number : null })
+    if (res.error && /PGRST202|preview_setup_change/.test(`${res.error.code} ${res.error.message}`)) throw new PreviewUnavailableError()
+    must(res, what)
+    const r = res.data as { ok: boolean; version?: number; currentVersion?: number; state?: PreviewState }
+    if (!r.ok) throw new SetupStaleError(Number(r.currentVersion))
+    receipt.preview.state = r.state
+    return Number(r.version)
   }
   if (step === 'position' && ('revision_completed' in args || 'last_mock_feeling' in args)) {
     const res = await createAdminClient().rpc('onboarding_commit_position_context', {
@@ -126,7 +143,7 @@ async function markInProgress(userId: string) {
   await admin.from('profiles').update({ onboarding_status: 'in_progress' }).eq('id', userId).eq('onboarding_status', 'not_started')
 }
 
-export async function saveExam(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: { version?: number }) {
+export async function saveExam(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: SaveReceipt) {
   const data = ExamSetupSchema.parse(payload)
   const admin = createAdminClient()
 
@@ -153,7 +170,7 @@ export async function saveExam(userId: string, payload: unknown, expectedVersion
   await markInProgress(userId)
 }
 
-export async function saveRoute(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: { version?: number }) {
+export async function saveRoute(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: SaveReceipt) {
   const data = PreparationSetupSchema.parse(payload)
   const admin = createAdminClient()
 
@@ -196,7 +213,7 @@ export async function assertMockDateAllowed(userId: string, date: string) {
   if (target && date >= target) throw new SetupError(`That date is on or after your exam target (${target}). Choose an earlier date, or leave the mock empty.`, 'mock')
 }
 
-export async function savePosition(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: { version?: number }) {
+export async function savePosition(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: SaveReceipt) {
   const data = PositionSetupSchema.parse(payload)
   const admin = createAdminClient()
 
@@ -248,7 +265,7 @@ export async function savePosition(userId: string, payload: unknown, expectedVer
   await markInProgress(userId)
 }
 
-export async function saveWeek(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: { version?: number }) {
+export async function saveWeek(userId: string, payload: unknown, expectedVersion?: unknown, receipt?: SaveReceipt) {
   const data = WeekSetupSchema.parse(payload)
   await commitStep(userId, 'week', {
     max_session: data.maxSessionMinutes, mode: data.availabilityMode,

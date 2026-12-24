@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createStudent, FRESH_STUDENT_ONBOARDING } from '../../../scripts/lib/e2eSession'
-import { addDays, admin, destroyBank, login, makeBank, noHorizontalOverflow, RUN, removeStudent } from './helpers'
+import { addDays, admin, destroyBank, login, makeBank, noHorizontalOverflow, RUN, removeStudent, openThisWeek } from './helpers'
 import { todayInZone } from '../../../src/lib/planning/studyWeek'
 
 /**
@@ -58,6 +58,7 @@ for (const c of CASES) {
     page.on('pageerror', e => errors.push(e.message))
     try {
       const student = await createStudent(db, `mocktrans${RUN}`, { onboard: true, register: id => owned.push(id), onboarding: { ...FRESH_STUDENT_ONBOARDING } })
+      await openThisWeek(student.id, owned)   // the reading is logged and checked inside an open week
       await db.from('profiles').update({ registered: true, exam_date: addDays(todayInZone('Europe/London'), c.exam) }).eq('id', student.id).throwOnError()
 
       // Coverage: the first `covered` share of modules reported as studied; the rest stay not started.

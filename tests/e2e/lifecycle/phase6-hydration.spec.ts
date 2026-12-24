@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import { createStudent, FRESH_STUDENT_ONBOARDING } from '../../../scripts/lib/e2eSession'
 import { addDays as plus, todayInZone, zonedTimeToUtc } from '../../../src/lib/planning/studyWeek'
-import { admin, captureHydration, login, RUN, removeStudent } from './helpers'
+import { admin, captureHydration, login, RUN, removeStudent, openThisWeek, idleWatch } from './helpers'
 
 /**
  * Phase 6 · the open 390 px Calendar agenda hydration mismatch. Replays the Phase 5 deep link and the Settings → Calendar sequence under conditions
@@ -32,6 +32,7 @@ test('hydration · Settings → Calendar agenda deep link across browser time zo
         context.on('weberror', e => messages.push({ conditions, url: e.page()?.url() ?? '', text: e.error().message }))
         const page: Page = await context.newPage()
         captureHydration(page)
+        const idle = idleWatch(page)
         try {
           await login(page, db, s.email, '/app/settings')
           if (clock === 'boundary') await page.clock.install({ time: new Date(zonedTimeToUtc(plus(today, 1), '00:00', ZONE).getTime() + 20_000) })
@@ -44,11 +45,11 @@ test('hydration · Settings → Calendar agenda deep link across browser time zo
               await page.goto('/app/settings'); await expect(page.getByRole('heading', { name: 'Your setup' })).toBeVisible()
               await page.getByRole('link', { name: 'Calendar', exact: true }).first().click(); await page.waitForURL(/\/app\/calendar/)
               await page.goto(deepLink); await expect(page.locator('#calendar-today')).toBeAttached()
-              await page.waitForLoadState('networkidle')
+              await idle()
               await page.goto(`/app/calendar?week=${plus(today, -7)}&view=agenda`)
               await page.getByRole('link', { name: 'Today', exact: true }).click(); await page.waitForURL(/#calendar-today$/)
               await expect(page.locator('#calendar-today')).toBeAttached()
-              await page.waitForLoadState('networkidle')
+              await idle()
               attempts[conditions] = (attempts[conditions] ?? 0) + 1
             }
           }
@@ -68,6 +69,8 @@ test('hydration · a Calendar disclosure opened while the page is still loading 
   const owned: string[] = [], messages: string[] = []
   try {
     const s = await createStudent(db, `hydopen${RUN}`, { onboard: true, register: id => owned.push(id), onboarding: { ...FRESH_STUDENT_ONBOARDING } })
+    await openThisWeek(s.id, owned)   // the disclosures under test belong to a week that has a plan
+    const idle = idleWatch(page)
     await login(page, db, s.email, '/app')
     page.on('console', m => { if (m.type() === 'error') messages.push(m.text()) })
     page.on('pageerror', e => messages.push(e.message))
@@ -81,7 +84,7 @@ test('hydration · a Calendar disclosure opened while the page is still loading 
       await expect(details).toHaveAttribute('open', '')
       // Wait for React to take the page over, then give a late mismatch time to be reported.
       await expect.poll(() => page.locator('.cal-export > summary').evaluate(e => Object.keys(e).some(k => k.startsWith('__reactProps'))), { timeout: 60_000 }).toBe(true)
-      await page.waitForLoadState('networkidle')
+      await idle()
       await expect(details).toHaveAttribute('open', '')
       expect(messages, `console after opening ${selector} early`).toEqual([])
     }

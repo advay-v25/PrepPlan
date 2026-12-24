@@ -625,7 +625,7 @@ export function assessFeasibility(
       totalWeeks, usableWeeks, remainingEffort: Number(remainingEffortTotal.toFixed(1)),
       effortPerWeek: Number(effortPerWeek.toFixed(2)),
       weeklyCapacityMinutes: capacity, requiredMinutesPerWeek: requiredMinutes, rateIsObserved,
-      message: `Plan pressure is high: with ${totalWeeks} weeks to the exam, a full first pass is not realistic. This roadmap is final preparation — mocks, targeted repair, and review of what you already know.`,
+      message: `Plan pressure is high: with ${totalWeeks} week${totalWeeks === 1 ? '' : 's'} to the exam, a full first pass is not realistic. This roadmap is final preparation — mocks, targeted repair, and review of what you already know.`,
       options: [
         'Move the target to the following exam window, and keep this one as a practice run',
         'Narrow the near-term scope to the highest-weighted topics and accept gaps elsewhere',

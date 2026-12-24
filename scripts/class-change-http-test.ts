@@ -5,7 +5,7 @@
  */
 import { createClient } from '@supabase/supabase-js'
 import * as dotenv from 'dotenv'; dotenv.config({ path: '.env.local', quiet: true } as any)
-import { createStudent, preflightServer, makeCheck, classLedPersona } from './lib/e2eSession'
+import { createStudent, preflightServer, makeCheck, classLedPersona, CLASS_ENDS_ON } from './lib/e2eSession'
 import { addDays, todayInZone } from '../src/lib/planning/studyWeek'
 
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
@@ -185,7 +185,7 @@ const key = () => `cc-${Date.now()}-${++n}-${Math.random().toString(36).slice(2,
     const oldRow = (await admin.from('calendar_commitments').select('ends_on, starts_on, status, weekdays, start_time').eq('id', id).single()).data!
     const succ = (await admin.from('calendar_commitments').select('starts_on, ends_on, weekdays, start_time, end_time, status, is_protected, kind').eq('id', ok.body.successorId).single()).data!
     check('earlier classes keep their pattern: the old series ends the day before, its days and times untouched', oldRow.ends_on === addDays(eff, -1) && oldRow.status === 'active' && (oldRow.weekdays as number[]).join() === '2' && String(oldRow.start_time).startsWith('18:00'))
-    check('the successor carries the new pattern from the effective date, same kind and protection', succ.starts_on === eff && succ.ends_on === '2027-01-01' && (succ.weekdays as number[]).join() === '1' && String(succ.start_time).startsWith('17:00') && succ.kind === 'class' && succ.is_protected === true)
+    check('the successor carries the new pattern from the effective date, same kind and protection', succ.starts_on === eff && succ.ends_on === CLASS_ENDS_ON && (succ.weekdays as number[]).join() === '1' && String(succ.start_time).startsWith('17:00') && succ.kind === 'class' && succ.is_protected === true)
     check('the setup version moved (a stale Settings editor is refused)', (await ver()) === vBefore + 1)
     check('the old series\' later exceptions are kept (inert, not deleted)', (await exc()).length === 2)
     const redo = await cf({ ...spec, acknowledgeExceptions: true, operationKey: key(), fingerprint: ps.body.fingerprint })

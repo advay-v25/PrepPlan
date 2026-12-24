@@ -3,6 +3,7 @@ import { loadExamStatus } from '../exam/status'
 import { listAppointments, type AppointmentSummary } from '../planning/checkpointService'
 import { getWeeklyReviewState } from '../planning/weeklyReview/service'
 import { desiredReminders, sendDecision, type Prefs } from './rules'
+import { todayInZone } from '../planning/studyWeek'
 
 /** The complete current review gate (the same one the weekly review reads), not merely "the cycle is still active". */
 export function reviewIsReady(review: Awaited<ReturnType<typeof getWeeklyReviewState>> | null, cycleId: string | null): boolean {
@@ -51,6 +52,14 @@ async function cancelAll(userId: string, reason: string) {
   if (error) throw error   // the caller reports saved-but-follow-up-pending
 }
 
+/** When the student last explicitly started a new sitting, or null if never. */
+async function latestActivation(userId: string): Promise<string | null> {
+  const { data } = await createAdminClient().from('exam_completion_history').select('archived_at').eq('user_id', userId).order('archived_at', { ascending: false }).limit(1).maybeSingle().throwOnError()
+  return (data?.archived_at as string | undefined) ?? null
+}
+/** A mock reminder carried over from before that activation goes out only for a mock that falls before the new exam. */
+const beforeNewExam = (date: string, examDate: string | null | undefined) => !!examDate && date < examDate
+
 /** Brings this student's pending reminders in line with their plan RIGHT NOW: creates what is wanted (idempotent by job key), cancels what is obsolete. */
 export async function syncReminders(userId: string, now = new Date()) {
   const admin = createAdminClient()
@@ -63,9 +72,10 @@ export async function syncReminders(userId: string, now = new Date()) {
     loadExamStatus(userId, now),
     scheduled,
     prefs.weeklyReviewReminders ? getWeeklyReviewState(userId, now) : null,
+    prefs.assessmentReminders ? latestActivation(userId) : null,
   ] as const).catch(() => null)
   if (!inputs) return { wanted: 0, cancelled: 0, unknown: true }
-  const [exam, appointments, review] = inputs
+  const [exam, appointments, review, activatedAt] = inputs
   const appts = appointments.filter(a => a.status === 'planned')
   const reviewReady = reviewIsReady(review, review && review.status === 'active' ? review.cycle.id : null)
   const want = desiredReminders({
@@ -81,8 +91,12 @@ export async function syncReminders(userId: string, now = new Date()) {
     const { error } = await admin.from('reminder_jobs').insert({ user_id: userId, kind: w.kind, ref_id: w.refId, job_key: w.jobKey, send_at: w.sendAt.toISOString(), link: w.link })
     if (error && error.code === '23505') {
       await admin.from('reminder_jobs').update({ send_at: w.sendAt.toISOString(), link: w.link, updated_at: now.toISOString() }).eq('job_key', w.jobKey).eq('status', 'pending').throwOnError()
-      // Opting back in (or moving a mock back to its date) revives a job that only OUR cancellation (opt-out / obsolete / no longer relevant) stopped; a sent, uncertain or exam-sat job is never revived, so nothing is sent twice.
-      await admin.from('reminder_jobs').update({ status: 'pending', cancelled_reason: null, send_at: w.sendAt.toISOString(), link: w.link, updated_at: now.toISOString() }).eq('user_id', userId).eq('job_key', w.jobKey).eq('status', 'cancelled').in('cancelled_reason', ['opted_out', 'obsolete', 'no_longer_relevant']).throwOnError()
+      // Opting back in (or moving a mock back to its date) revives a job that only OUR cancellation stopped. Only 'cancelled' rows: a sent or uncertain job is never revived, so nothing is sent twice.
+      // A mock reminder suppressed by an earlier sitting resumes only once a new sitting was explicitly activated, and only for a mock before the new exam.
+      const afterRetake = !!activatedAt && w.kind === 'assessment_upcoming'
+      let revive = admin.from('reminder_jobs').update({ status: 'pending', cancelled_reason: null, send_at: w.sendAt.toISOString(), link: w.link, updated_at: now.toISOString() }).eq('user_id', userId).eq('job_key', w.jobKey).eq('status', 'cancelled').in('cancelled_reason', ['opted_out', 'obsolete', 'no_longer_relevant', ...(afterRetake ? ['exam_complete'] : [])])
+      if (afterRetake && !beforeNewExam(w.jobKey.split(':')[2], exam?.examDate)) revive = revive.gte('created_at', activatedAt!)
+      await revive.throwOnError()
     } else if (error) throw error
   }
   return { wanted: want.length, cancelled: (open ?? []).filter(o => !keys.has(o.job_key as string)).length, unknown: false }
@@ -118,8 +132,9 @@ export async function processClaimedReminders(transport: Transport, jobs: any[],
       const { data: prof } = await admin.from('profiles').select('timezone').eq('id', j.user_id).maybeSingle().throwOnError()
       const prefs = await loadPrefs(j.user_id), exam = await loadExamStatus(j.user_id, now)    // a failed read throws: the job returns to pending, nothing is decided
       const optedIn = j.kind === 'assessment_upcoming' ? prefs.assessmentReminders : prefs.weeklyReviewReminders
-      const stillPlanned = await stillWanted(j.user_id, j.job_key, now)
-      const d = sendDecision({ prefsOk: optedIn, stillPlanned, examSat: exam?.phase === 'sat', now, tz: (prof?.timezone as string) || 'UTC', quiet: prefs })
+      const tz = (prof?.timezone as string) || 'UTC'
+      const stillPlanned = await stillWanted(j, now, tz, exam?.examDate)
+      const d = sendDecision({ prefsOk: optedIn, stillPlanned, examSat: exam?.phase === 'sat', now, tz, quiet: prefs })
       if (d.action === 'cancel') { if (await set({ status: 'cancelled', cancelled_reason: d.reason })) tally.cancelled++; continue }
       if (d.action === 'later') { if (await set({ status: 'pending', send_at: d.at.toISOString(), attempts: Math.max(0, j.attempts - 1) })) tally.later++; continue }
       const { data: u } = await admin.auth.admin.getUserById(j.user_id)
@@ -157,11 +172,17 @@ export async function processClaimedReminders(transport: Transport, jobs: any[],
   return tally
 }
 
-async function stillWanted(userId: string, jobKey: string, now: Date): Promise<boolean> {
-  const admin = createAdminClient()
+async function stillWanted(j: { user_id: string; job_key: string; created_at: string }, now: Date, tz: string, examDate: string | null | undefined): Promise<boolean> {
+  const admin = createAdminClient(), userId = j.user_id, jobKey = j.job_key
   const kind = jobKey.split(':')[0], ref = jobKey.split(':')[1]
   if (kind === 'assessment_upcoming') {
     const date = jobKey.split(':')[2]
+    // A mock left marked planned after its day (a worker outage, quiet hours) is no longer "coming up".
+    if (date < todayInZone(tz, now)) return false
+    if (!beforeNewExam(date, examDate)) {
+      const activatedAt = await latestActivation(userId)
+      if (activatedAt && Date.parse(j.created_at) < Date.parse(activatedAt)) return false
+    }
     const { data } = await admin.from('mock_appointments').select('id').eq('id', ref).eq('user_id', userId).eq('status', 'planned').eq('planned_date', date).maybeSingle().throwOnError()
     return !!data
   }

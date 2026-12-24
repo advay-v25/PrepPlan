@@ -68,7 +68,7 @@ async function start() {
   const { installBaseline } = require('./beta/install.cjs'), { readMigrations, transactionalSql } = require('./lib/migrations.cjs')
   const manifest = await installBaseline(sup)
   for (const f of readMigrations(path.join(__dirname, '../supabase/migrations')).filter(f => !manifest.covers.some(c => c.version === f.version))) {
-    await sup.query('begin'); try { await sup.query(transactionalSql(f.sql)); await sup.query('commit') } catch (e) { await sup.query('rollback'); throw Error(`${f.version}: ${e.message}`) }
+    await sup.query('begin'); try { await sup.query(transactionalSql(f.sql)); await sup.query('insert into public.schema_migrations (version, checksum) values ($1,$2)', [f.version, f.checksum]); await sup.query('commit') } catch (e) { await sup.query('rollback'); throw Error(`${f.version}: ${e.message}`) }
   }
   // The app's own grants define what the API roles may do; only fill the platform default for objects the migrations created without one.
   await sup.query(`grant usage on all sequences in schema public to authenticated, service_role; notify pgrst, 'reload schema'`)

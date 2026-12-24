@@ -6,7 +6,21 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { appendFileSync } from 'node:fs'
 import { E2E_BASE_URL } from './e2eIdentity'
 
+/** When the test students' class series end: always well ahead of the run, never a fixed date that the calendar eventually passes. */
+export const CLASS_ENDS_ON = new Date(Date.now() + 240 * 86_400_000).toISOString().slice(0, 10)
+
+/** Test accounts are only ever made on this machine, or on a hosted project the caller named outright; a script that merely inherited an env file is neither. */
+export function assertSafeTarget(url: string, env: Record<string, string | undefined> = process.env) {
+  const host = new URL(url).hostname
+  if (host === '127.0.0.1' || host === 'localhost') return
+  const ref = host.split('.')[0]
+  if (env.LOCAL_STACK !== '1' && (env.E2E_ALLOW_TARGET === ref || env.E2E_CONFIRMED_DISPOSABLE_PROJECT_REF === ref)) return
+  throw new Error(`Refusing to use test accounts on ${host}. Use the local stack, or name the project in E2E_CONFIRMED_DISPOSABLE_PROJECT_REF.`)
+}
+const targetOf = (admin: SupabaseClient) => (admin as unknown as { supabaseUrl?: string }).supabaseUrl ?? process.env.NEXT_PUBLIC_SUPABASE_URL!
+
 export function createSession(admin: SupabaseClient, email: string) {
+  assertSafeTarget(targetOf(admin))
   const jar = new Map<string, string>()
   const store = (res: Response) => {
     for (const line of ((res.headers as any).getSetCookie?.() ?? []) as string[]) {
@@ -78,7 +92,7 @@ export async function completeOnboarding(
   const steps: [string, unknown][] = [
     ['exam', { examWindowId: win?.id, registered: ex.registered ?? true, examDate: (ex.registered ?? true) ? `${String(win?.window_opens).slice(0, 7)}-20` : null, timezone: ex.timezone ?? 'Europe/London' }],
     ['route', classes.length
-      ? { prepMode: 'instructor_led', classPattern: 'fixed', recurringClasses: classes.map(c => ({ label: 'Class', weekdays: [c.weekday], startTime: '18:00', endTime: '20:00', endsOn: '2027-01-01' })), nextClass: null }
+      ? { prepMode: 'instructor_led', classPattern: 'fixed', recurringClasses: classes.map(c => ({ label: 'Class', weekdays: [c.weekday], startTime: '18:00', endTime: '20:00', endsOn: CLASS_ENDS_ON })), nextClass: null }
       : { prepMode: 'self_study', classPattern: 'none', recurringClasses: [] }],
     // Kept as the original default (first 3 topics 'current') rather than emptied: several other suites
     // (confidence, coach) turn out to depend on the coverage state this seeds, even though none of them
@@ -123,6 +137,7 @@ export async function preflightServer() {
  * account before rethrowing, so an unavailable server or a rejected step never leaves an orphan. The caller deletes it on success paths.
  */
 export async function createStudent(admin: SupabaseClient, tag: string, opts: { onboard?: boolean; register?: (id: string) => void; onboarding?: OnboardingOptions } = {}) {
+  assertSafeTarget(targetOf(admin))
   const email = `integ+${tag}${Date.now()}@example.com`
   const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true })
   if (error || !data.user) throw new Error(`createStudent ${tag}: ${error?.message}`)

@@ -5,6 +5,7 @@
  */
 import { createClient } from '@supabase/supabase-js'
 import { addDays, todayInZone, utcToZonedParts, weekdayOf, zonedTimeToUtc } from '../src/lib/planning/studyWeek'
+import { studyDayZone } from './lib/studyDayZone'
 
 const URL = process.env.NEXT_PUBLIC_SUPABASE_URL!, ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 if (process.env.LOCAL_STACK !== '1' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(new globalThis.URL(URL).origin)) throw new Error('Local stack only: source its stack.env.')
@@ -14,8 +15,6 @@ const check = (n: string, ok: boolean, d = '') => { ok ? (passed++, console.log(
 type Win = { weekday: number; startTime: string; endTime: string }
 type Task = { id: string; scheduled_date: string; duration_minutes: number; metadata: Record<string, unknown> }
 const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
-/** A fixed-offset zone where it is about 10:00 now, for the cases that meet the database clock. */
-const midMorning = () => { let o = 10 - new Date().getUTCHours(); if (o > 14) o -= 24; if (o < -12) o += 24; return o === 0 ? 'Etc/GMT' : `Etc/GMT${o > 0 ? '-' : '+'}${Math.abs(o)}` }
 /** A Wednesday at least a week ahead: planning cases are independent of the day the suite runs. */
 const wednesday = (() => { let d = addDays(new Date().toISOString().slice(0, 10), 7); while (weekdayOf(d) !== 3) d = addDays(d, 1); return d })()
 const ZONE = 'Europe/London'
@@ -111,6 +110,17 @@ async function main() {
     const slow = await plan(later, at(wednesday, '12:00'))
     check('every task of a draft falls inside the week it is labelled with', slow.tasks.length > 0 && slow.tasks.every(t => t.scheduled_date >= slow.cycle_start_date && t.scheduled_date <= slow.cycle_end_date) && slow.draft_json.cycle?.start === slow.cycle_start_date)
 
+    console.log('\nThe student\'s own Sunday and Monday (planning instant in their zone)')
+    const sunday = addDays(wednesday, 4), sundayWeek = addDays(monday, 7)
+    const daily = await student(ZONE, [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, startTime: '00:00', endTime: '23:59' })), 45)
+    for (const [when, now, start] of [
+      ['Saturday 23:50', at(addDays(sunday, -1), '23:50'), sundayWeek], ['Sunday 00:05', at(sunday, '00:05'), sundayWeek], ['Sunday 10:00', at(sunday, '10:00'), sundayWeek],
+      ['Sunday 23:50', at(sunday, '23:50'), sundayWeek], ['Monday 00:05', at(sundayWeek, '00:05'), sundayWeek],
+    ] as const) {
+      const p = await plan(daily, now)
+      check(`${when}: the week from Monday ${start} is offered, with nothing on the paper day`, p.cycle_start_date === start && p.tasks.length > 0 && p.on(sunday) === 0 && p.tasks.every(t => t.scheduled_date >= start && weekdayOf(t.scheduled_date) !== 0), JSON.stringify({ week: p.cycle_start_date, days: [...new Set(p.tasks.map(t => t.scheduled_date))] }))
+    }
+
     console.log('\nReuse and replacement')
     const reuse = await student(ZONE, [{ weekday: 3, startTime: '18:00', endTime: '21:00' }, { weekday: 4, startTime: '18:00', endTime: '19:00' }])
     const ask = async (hhmm: string) => drafts.getOrCreateReadyDraft(reuse.id, { now: at(wednesday, hhmm) })
@@ -119,7 +129,7 @@ async function main() {
     check('after the window, a draft that no longer has review time left is replaced and retired', c.draftId !== a.draftId && (await reuse.draft(a.draftId)).status === 'superseded', JSON.stringify([a.draftId === c.draftId, (await reuse.draft(a.draftId)).status]))
 
     console.log('\nAcceptance against the database clock')
-    const zone = midMorning(), today = todayInZone(zone)
+    const zone = studyDayZone(), today = todayInZone(zone)   // these need today to be a planned day, which a self-study Sunday never is
     const nowMin = () => { const t = utcToZonedParts(new Date(), zone).time; return Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) }
     const everyDay = (start: string, end: string): Win[] => [0, 1, 2, 3, 4, 5, 6].map(weekday => ({ weekday, startTime: start, endTime: end }))
     const roomy = await student(zone, everyDay('00:00', '23:59'), 45)

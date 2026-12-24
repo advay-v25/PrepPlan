@@ -1,4 +1,8 @@
-import { addDays, daysBetween } from '../planning/studyWeek'
+import { daysBetween } from '../planning/studyWeek'
+import { packWhole } from '../planning/pulse/gaps'
+import { MOCK_MINUTES } from '../tests/limits'
+import type { MockEstimates } from './mockTransition'
+import { forecastBeforeRunway, type ForecastDay } from './runwayForecast'
 
 /**
  * Where the student is relative to the exam, and what the final stretch should ask of them (pure).
@@ -30,8 +34,12 @@ export type StretchKind = 'debrief' | 'fix' | 'maintenance' | 'check' | 'rehears
 export type StretchItem = { key: string; kind: StretchKind; title: string; why: string; href: string; minutes: number; status?: 'on_calendar' | 'proposal' | 'not_planned'; date?: string }
 export type StretchInput = {
   phase: ExamPhase; daysToExam: number | null
-  /** Minutes the student can give in a week; null = not stated. */
-  weeklyBudgetMinutes: number | null
+  /** Real free gaps before the exam (net of commitments, bookings, accepted work and elapsed time): `week` is the next seven days, `all` runs to the last study day. */
+  free: { week: ForecastDay[]; all: ForecastDay[]; maxSitting: number; estimates: MockEstimates }
+  /** The open week's review falls before the exam, so a proposal made there can still be used. */
+  reviewBeforeExam: boolean
+  /** Accepted open sessions dated on or after the exam. */
+  pastExamWork: number
   openRepairs: number
   revisionNext: { name: string; href: string; why: string; task?: { href: string; date: string } | null }[]
   /** An accepted repair task (open) if one exists, else the follow-up proposal (existing flow) for the newest result with open repairs. */
@@ -46,6 +54,18 @@ export type StretchInput = {
 export type StretchPlan = { headline: string; items: StretchItem[]; waits: { title: string; reason: string }[]; note: string }
 
 const PRIORITY: StretchKind[] = ['debrief', 'fix', 'logistics', 'maintenance', 'check', 'rehearsal']
+/** The first day holding both timed sessions, with room on later days for the debrief and follow-up; null when no day does. */
+function rehearsalDay(f: StretchInput['free']): string | null {
+  const rules = { maxSitting: f.maxSitting, minSitting: 15, dailyNewMinutes: 0 }
+  for (const [n, d] of f.all.entries()) {
+    const first = packWhole(d.gaps, MOCK_MINUTES)
+    if (!first || !packWhole(first, MOCK_MINUTES)) continue
+    const after = forecastBeforeRunway(f.all.slice(n + 1), [{ title: 'debrief', minutes: f.estimates.debrief }, { title: 'follow-up', minutes: f.estimates.followUp }], [], rules)
+    if (!after.reservedUnplaced) return d.date
+  }
+  return null
+}
+
 const LOGISTICS = (d: number | null): StretchItem[] => [
   { key: 'logistics-centre', kind: 'logistics', title: 'Confirm your test-centre booking and ID', why: 'Check the booking, the address, the arrival time and the identification the centre needs. This is administration, not study.', href: '/app/calendar', minutes: 15 },
   { key: 'logistics-calculator', kind: 'logistics', title: 'Check your calculator is on the approved list', why: 'The exam allows only specific calculator models. Check yours against the CFA Institute list and make sure the battery is fresh.', href: '/app/calendar', minutes: 10 },
@@ -68,34 +88,40 @@ export function finalStretch(i: StretchInput): StretchPlan | null {
       ? { key: 'fix', kind: 'fix', title: `Do your repair: ${r.task.title}`, why: `${i.openRepairs} concept${i.openRepairs === 1 ? '' : 's'} showed a gap. This repair is already on your calendar; repairs and their re-checks come before new revision.`, href: r.task.href, minutes: 45, status: 'on_calendar', date: r.task.date }
       : { key: 'fix', kind: 'fix', title: `Plan ${Math.min(i.openRepairs, 2)} targeted fix${Math.min(i.openRepairs, 2) === 1 ? '' : 'es'}`, why: `${i.openRepairs} concept${i.openRepairs === 1 ? '' : 's'} showed a gap and no repair is on your calendar yet. Review the proposal; nothing is added until you confirm it.`, href: r?.proposalHref ?? '/app/tests', minutes: 45, status: r?.proposalHref ? 'proposal' : 'not_planned' })
   }
-  for (const r of i.revisionNext.slice(0, week ? 2 : 1)) items.push(r.task
+  for (const r of i.revisionNext.slice(0, week ? 2 : 1)) items.push(!r.task && !i.reviewBeforeExam
+    ? { key: `maintenance-${r.href}`, kind: 'maintenance', title: `Keep ${r.name} fresh`, why: `${r.why || 'Covered material that has not been revisited recently.'} Not on your calendar, and this week's review does not come before your exam: add a session in Calendar if you want it.`, href: '/app/calendar', minutes: 30, status: 'not_planned' }
+    : r.task
     ? { key: `maintenance-${r.href}`, kind: 'maintenance', title: `Keep ${r.name} fresh`, why: `${r.why || 'Covered material that has not been revisited recently.'} It is already on your calendar.`, href: r.task.href, minutes: 30, status: 'on_calendar', date: r.task.date }
     : { key: `maintenance-${r.href}`, kind: 'maintenance', title: `Keep ${r.name} fresh`, why: `${r.why || 'Covered material that has not been revisited recently.'} Not on your calendar yet: it is offered in your next weekly review, where you accept or change it.`, href: '/app/review-week', minutes: 30, status: 'proposal' })
   if (i.openRepairs === 0 && !i.debriefHref) items.push({ key: 'check', kind: 'check', title: 'Take a check on something you feel unsure about', why: 'With no open repair, a selected check is how you find what is still shaky.', href: '/app/tests', minutes: 30 })
   if (week) items.push(...LOGISTICS(i.daysToExam))
   if (i.psm !== 'done') items.push({ key: 'psm', kind: 'logistics', title: 'Practical Skills Module: check its status', why: 'CFA Institute requires the Practical Skills Module before results are released. This is an administrative reminder; PrepPlan does not teach it. You can ignore it if it is already done.', href: '/app/exam', minutes: 5 })
-  if (i.rehearsal) {
-    if (week && (i.daysToExam ?? 99) < 4) waits.push({ title: 'A full rehearsal', reason: 'It takes about five hours and needs a debrief. Too close to the exam to do both well.' })
-    else items.push({ key: 'rehearsal', kind: 'rehearsal', title: i.rehearsal.reserved ? 'Take your rehearsal' : 'Prepare your rehearsal', why: `Two timed sessions, planned for ${i.rehearsal.date}.`, href: i.rehearsal.href, minutes: 280 })
-  } else if (!week) items.push({ key: 'plan-rehearsal', kind: 'rehearsal', title: 'Plan a rehearsal', why: 'A full rehearsal in the final weeks shows pacing and fragile areas. Pick a date in Calendar.', href: '/app/calendar#checkpoint', minutes: 5 })
-  if (i.externalMockSoon) items.push({ key: 'external', kind: 'check', title: `${i.externalMockSoon.title}`, why: 'An external mock you planned. Record what happened afterwards; it stays your own report.', href: i.externalMockSoon.href, minutes: 0 })
+  // A mock the student already booked stays visible however close the exam is; only a NEW rehearsal has to earn its place.
+  const booked: StretchItem[] = []
+  if (i.rehearsal) booked.push({ key: 'rehearsal', kind: 'rehearsal', title: i.rehearsal.reserved ? 'Take your rehearsal' : 'Prepare your rehearsal', why: `Two timed sessions, planned for ${i.rehearsal.date}.${week && (i.daysToExam ?? 99) < 4 ? ' This is very close to your exam, with little time to debrief it: move or remove it in Calendar if you would rather not.' : ''}`, href: i.rehearsal.href, minutes: 2 * MOCK_MINUTES, status: 'on_calendar', date: i.rehearsal.date })
+  else {
+    const day = rehearsalDay(i.free)
+    if (!day) waits.push({ title: 'A new full rehearsal', reason: 'No day before your exam holds both timed sessions with time afterwards to debrief and follow up.' })
+    else if (week) waits.push({ title: 'A new full rehearsal', reason: 'Not proposed in the final week: the time left goes to what you already know needs work.' })
+    else items.push({ key: 'plan-rehearsal', kind: 'rehearsal', title: 'Decide on a full rehearsal', why: `Both sessions fit on ${day}, with time after it to debrief and follow up. The Roadmap says whether to take it now. If PrepPlan cannot serve one, record an external mock in Calendar; it stays your own report.`, href: '/app/curriculum?view=roadmap', minutes: 5 })
+  }
+  if (i.externalMockSoon) booked.push({ key: 'external', kind: 'check', title: i.externalMockSoon.title, why: 'An external mock you planned. Record what happened afterwards; it stays your own report.', href: i.externalMockSoon.href, minutes: 0, status: 'on_calendar', date: i.externalMockSoon.date })
 
   items.sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind))
-  // Capacity: keep the highest-priority work that fits this week's budget; the rest waits, with the reason said.
-  const budget = i.weeklyBudgetMinutes
-  const kept: StretchItem[] = []
-  let used = 0
-  for (const it of items) {
-    if (budget !== null && it.minutes > 0 && used + it.minutes > budget && kept.some(k => k.minutes > 0)) { waits.push({ title: it.title, reason: `It does not fit this week's ${Math.round(budget / 60)}-hour budget alongside the work above.` }); continue }
-    kept.push(it); used += it.minutes
-  }
-  const cap = week ? 5 : 6
+  // Capacity: new study must fit a real free stretch before the exam, in priority order. Accepted work already holds its time; logistics are errands.
+  const needsTime = items.filter(x => x.status !== 'on_calendar' && !['logistics', 'rehearsal'].includes(x.kind))
+  const fit = forecastBeforeRunway(i.free.week, [], needsTime.map(x => ({ name: x.key, href: x.href, minutes: x.minutes })), { maxSitting: i.free.maxSitting, minSitting: Math.min(30, i.free.maxSitting), dailyNewMinutes: Number.MAX_SAFE_INTEGER })
+  const unfit = new Set(fit.waiting.map(w => w.name))
+  for (const x of needsTime) if (unfit.has(x.key)) waits.push({ title: x.title, reason: `No ${x.minutes} minutes are free in the next seven days before your exam, after your commitments and the work already on your calendar.` })
+  const kept = items.filter(x => !unfit.has(x.key))
+  const cap = Math.max(0, (week ? 5 : 6) - booked.length)
   while (kept.length > cap) { const x = kept.pop()!; waits.push({ title: x.title, reason: 'Kept short on purpose: the final stretch is about doing less, better.' }) }
+  if (i.pastExamWork) waits.push({ title: `${i.pastExamWork} session${i.pastExamWork === 1 ? '' : 's'} dated on or after your exam`, reason: 'They stay in Calendar and are not moved for you. Move any you still want to an earlier day.' })
+  const noRoom = !i.free.week.some(d => d.gaps.some(g => g.end - g.start >= Math.min(30, i.free.maxSitting)))
   return {
     headline: week ? 'Your final week' : 'Final preparation',
-    items: kept, waits,
-    note: week ? 'Manageable review, selected checks and exam logistics. What waits is listed, and you can bring any of it back.' : 'A balance of maintenance, targeted fixes, a rehearsal and its debrief. You choose the trade-offs.',
+    items: [...kept, ...booked].sort((a, b) => PRIORITY.indexOf(a.kind) - PRIORITY.indexOf(b.kind)), waits,
+    note: noRoom ? 'You have no free study time before your exam beyond what is already on your calendar, so nothing new is proposed.'
+      : week ? 'Manageable review, selected checks and exam logistics. What waits is listed, with the reason.' : 'A balance of maintenance, targeted fixes, a rehearsal and its debrief. You choose the trade-offs.',
   }
 }
-
-export const lastStudyDay = (examDate: string) => addDays(examDate, -1)

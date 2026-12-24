@@ -291,10 +291,13 @@ test('recovery · add time: extra windows are reviewed, a stale draft is refused
 
     await add('19:00', '20:30')
     const listed = panel.getByTestId('extra-time-windows')
-    await expect(listed).toContainText('45 min at 19:00')
-    const times = [...(await listed.innerText()).matchAll(/min at (\d\d:\d\d)/g)].map(m => m[1])
-    expect(times.length).toBeGreaterThan(1)
-    expect(times[1]).toBe('19:45')   // sittings follow one another inside the window
+    await expect(listed).toContainText('min at 19:00')
+    const placed = [...(await listed.innerText()).matchAll(/(?:: |; )(.+?), (\d+) min at (\d\d):(\d\d)/g)].map(m => ({ title: m[1], minutes: Number(m[2]), start: Number(m[3]) * 60 + Number(m[4]) }))
+    expect(placed.length).toBeGreaterThan(1)
+    placed.slice(1).forEach((x, i) => expect(x.start).toBe(placed[i].start + placed[i].minutes))   // sittings follow one another inside the window
+    const byName = placed.map(x => x.title).filter(t => / · sitting \d+ of \d+$/.test(t))
+    expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })))   // never a later sitting before an earlier one
+    const times = placed.map(x => `${String(Math.floor(x.start / 60)).padStart(2, '0')}:${String(x.start % 60).padStart(2, '0')}`)
     await noHorizontalOverflow(page)
     expect(await accepted(S.id)).toEqual(before)
 
@@ -308,7 +311,7 @@ test('recovery · add time: extra windows are reviewed, a stale draft is refused
     // Lost reply: the save commits but the response never arrives. Saving again confirms it, once.
     await reviewPreview(page)
     await add('19:00', '20:30')
-    await expect(listed).toContainText('45 min at 19:00')
+    await expect(listed).toContainText('min at 19:00')
     let lost = 0
     await page.route('**/api/weekly-review/accept', async r => { if (lost++ > 0) return r.continue(); await r.fetch(); await r.abort('failed') })
     await page.getByRole('button', { name: 'Save review and open next week' }).click()
@@ -373,10 +376,14 @@ test('recovery · long carried work: ordered sittings with history and remainder
     await shiftStudentTimeline(S.id, 1, owned)   // the week has ended; the proposed week is what is left of the current one
     // One short evening on one remaining study day, so only part of the carried reading fits.
     const today = london()
-    const studyDay = Array.from({ length: 6 }, (_, i) => addDays(today, i + 1)).find(d => weekdayNumber(d) !== 0 && weekdayNumber(d) > weekdayNumber(today) && weekdayNumber(today) !== 0)
-    test.skip(!studyDay, 'No study day is left in the current week (a Saturday or Sunday run).')
-    await db.from('availability_windows').delete().eq('user_id', S.id).neq('weekday', weekdayNumber(studyDay!)).throwOnError()
-    await db.from('availability_windows').update({ start_time: '18:30', end_time: '18:50' }).eq('user_id', S.id).throwOnError()
+    // Sunday: the week just accepted now ends today, so every study day of the proposed week is ahead. Saturday: only tonight is left, so the evening moves later.
+    const day = weekdayNumber(today), studyDay = day === 6 ? today : addDays(today, 1)
+    const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' }).format(new Date()).split(':').map(Number)
+    const from = studyDay === today ? Math.max(18 * 60 + 30, h * 60 + m + 30) : 18 * 60 + 30
+    test.skip(from + 20 > 23 * 60 + 55, 'Saturday after 23:00 in London: no study time is left in the week.')
+    const clock = (x: number) => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`
+    await db.from('availability_windows').delete().eq('user_id', S.id).neq('weekday', weekdayNumber(studyDay)).throwOnError()
+    await db.from('availability_windows').update({ start_time: clock(from), end_time: clock(from + 20) }).eq('user_id', S.id).throwOnError()
     const before = await accepted(S.id)
     await reviewKeeping(page, [study.title, 'Scored re-check probe'])
     const continuing = page.locator('.review-continuing > li')

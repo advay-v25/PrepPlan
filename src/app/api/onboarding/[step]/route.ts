@@ -12,8 +12,10 @@ import {
   SetupError,
   SetupStaleError,
   SetupVersionRequiredError,
+  PreviewUnavailableError,
+  type SaveReceipt,
 } from '../../../../lib/onboarding/service'
-import { saveWithPlanImpact, type PlanImpact, type ImpactUnavailable } from '../../../../lib/onboarding/planImpact'
+import { saveWithPlanImpact, previewPlanImpact, type PlanImpact, type ImpactUnavailable } from '../../../../lib/onboarding/planImpact'
 import { ZodError } from 'zod'
 
 type OnboardingResponse<T = unknown> =
@@ -59,22 +61,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ step: s
   const raw = await req.json().catch(() => ({})) as Record<string, unknown>
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return errorResponse(400, 'invalid_input', 'Send your setup answers as a JSON object.')
   // A completed student's editor sends the setup version it read; it is not part of the saved payload.
-  const { expectedVersion, ...body } = raw
+  const { expectedVersion, preview, ...body } = raw
   const expected = expectedVersion   // validated at the authoritative boundary (commitStep): required and integer for a completed student, whatever the caller
-  const receipt: { version?: number } = {}
+  const receipt: SaveReceipt = {}
+  const run = async (into: SaveReceipt) => {
+    switch (step) {
+      case 'exam': return saveExam(user.id, body, expected, into)
+      case 'route': return saveRoute(user.id, body, expected, into)
+      case 'position': return savePosition(user.id, body, expected, into)
+      case 'week': return saveWeek(user.id, body, expected, into)
+    }
+  }
 
   try {
+    // "What would saving this change?" Same validation and version check as the save; nothing is written.
+    if (preview === true) {
+      const dry: SaveReceipt = { preview: {} }
+      const impact = await previewPlanImpact(user.id, async () => { await run(dry); return dry.preview!.state ?? null })
+      return NextResponse.json({ ok: true, impact } satisfies OnboardingResponse)
+    }
+
     // A completed student's save is wrapped so its effect on the days ahead can be reported — never to
     // change what gets saved. saveWithPlanImpact returns null for a student still completing onboarding for
     // the first time, since there is nothing committed yet to have an impact on.
-    const impact = await saveWithPlanImpact(user.id, async () => {
-      switch (step) {
-        case 'exam': return saveExam(user.id, body, expected, receipt)
-        case 'route': return saveRoute(user.id, body, expected, receipt)
-        case 'position': return savePosition(user.id, body, expected, receipt)
-        case 'week': return saveWeek(user.id, body, expected, receipt)
-      }
-    }, receipt)
+    const impact = await saveWithPlanImpact(user.id, () => run(receipt), receipt)
 
     // The save has COMMITTED. A failed read of "what is next" is "saved, follow-up unavailable", never a failed save (a blind retry would be refused as stale).
     let next: string | undefined
@@ -98,6 +108,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ step: s
       return errorResponse(400, 'validation_error', error.issues[0]?.message ?? 'Invalid input data', fields)
     }
     console.error(`Onboarding save error [${step}]:`, error)
+    if (preview === true) return errorResponse(503, 'preview_unavailable', new PreviewUnavailableError().message)
     return errorResponse(500, 'internal_error', error.message || 'An unexpected error occurred')
   }
 }

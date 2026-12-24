@@ -29,7 +29,8 @@ export function selectDueTasks(blocks: ReviewBlock[], cycleEnd: string, paperTas
     .filter(b => !b.cancelled && !b.isProtected && b.id !== paperTaskId && OPEN.includes(b.execution) && (b.localDate === null || b.localDate <= cycleEnd))
     .map(b => ({ id: b.id, title: b.title, taskType: b.taskType, localDate: b.localDate, execution: b.execution, durationMinutes: b.durationMinutes, isProtected: false, lmId: b.lmId ?? null, outcomeId: b.outcomeId ?? null, repairThreadId: b.repairThreadId ?? null }))
     .sort((a, b) => {
-      if (a.localDate === b.localDate) return 0
+      // Within one day the rows arrive in no promised order: sort by name, numbers as numbers, so sitting 1 is carried before sitting 2.
+      if (a.localDate === b.localDate) return a.title.localeCompare(b.title, 'en', { numeric: true }) || a.id.localeCompare(b.id)
       if (a.localDate === null) return 1
       if (b.localDate === null) return -1
       return a.localDate.localeCompare(b.localDate)

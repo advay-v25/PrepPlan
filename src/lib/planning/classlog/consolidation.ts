@@ -78,6 +78,9 @@ export const MAX_TASK_MINUTES = 90
 export const FLOOR_TASK_MINUTES = 5
 export const DAILY_ABSORPTION_CAP_UNITS = 6
 
+/** Follow-up still to place. A leftover shorter than the shortest task is not owed: a task for it would exceed what is owed, and the database refuses that. */
+export const owedMinutes = (planned: number, allocated: number) => planned - allocated >= FLOOR_TASK_MINUTES ? planned - allocated : 0
+
 /** Effort of what was actually covered: a part is half an outcome. */
 export function coveredUnits(i: Pick<LoggedItem, 'extent' | 'outcomeEffortUnits'>): number {
   return i.extent === 'full' ? i.outcomeEffortUnits : i.outcomeEffortUnits * PART_FRACTION

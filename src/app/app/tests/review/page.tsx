@@ -62,6 +62,10 @@ export default async function ItemReviewPage({ searchParams }: { searchParams: P
         </div>
       </section>
 
+      <p className="rv-count" role="status" data-servable>
+        Available to students now: {q.servable.routine} routine and {q.servable.heldOut} held-out question{q.servable.routine + q.servable.heldOut === 1 ? '' : 's'}.
+        A reviewed question becomes available only when an authorised reviewer approved this version and its content rights are recorded.
+      </p>
       {q.legacyUnrecorded > 0 && (
         <p className="notice notice--warn" role="note">
           <span>
@@ -137,6 +141,7 @@ export default async function ItemReviewPage({ searchParams }: { searchParams: P
               <span role="cell"><small>{r.topicName}</small><small>{r.readingLabel}</small><small>{r.outcomeTitle ?? 'No outcome'}</small></span>
               <span role="cell" className="rv-tags">
                 <em className={`tag tag--state-${r.state}`}>{r.legacyReview ? 'Reviewed, no decision on record' : itemStateLabel(r.state)}</em>
+                {r.notServable && <em className="tag tag--warn">Not available to students</em>}
                 {r.heldOut && <em className="tag tag--dim">Held out</em>}
                 {r.familyStatus === 'unknown' && <em className="tag tag--dim">Family unknown</em>}
                 {r.familyStatus === 'provisional' && <em className="tag tag--warn">Family provisional</em>}

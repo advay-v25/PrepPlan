@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 import { acquireBankLock, releaseBankLock } from '../../../scripts/lib/bankLock'
+import { shiftStudentTimeline } from '../../../scripts/lib/timeFixture'
+import { todayInZone } from '../../../src/lib/planning/studyWeek'
 
 // Disposable project by default. Any other project needs BOTH the exact ref and the same ref repeated as an explicit opt-in.
 export const TARGET = process.env.E2E_TARGET || 'mnlezctdqkdfgvmipmcj'
@@ -78,8 +80,18 @@ export async function login(page: Page, db: SupabaseClient, email: string, next 
 }
 
 /** Fixture bank through the existing guarded command, for the readings the planner actually placed. Test-only; never real inventory. */
+/**
+ * Fixture questions (ids `fxb-…`) that this run does not own (a killed earlier run, a database test that keeps its bank) change what "no questions" and "no fresh
+ * questions" mean, and fail a later spec with an unrelated symptom. Call while holding the bank lock; it releases the lock and says what it found.
+ */
+export async function assertNoForeignBank() {
+  const { count } = await admin().from('assessment_items').select('id', { count: 'exact', head: true }).like('id', 'fxb-%').throwOnError()
+  if (count) { releaseBankLock(); throw new Error(`${count} fixture-bank questions (ids fxb-…) already exist that this run does not own. Remove them with the bank's own destroy command (or use a fresh stack) before running; otherwise "empty bank" and "no fresh questions" cases test the wrong thing.`) }
+}
+/** The lock and the guarantee that no other bank is present: the state an "empty bank" case needs. */
+export async function acquireEmptyBank() { await acquireBankLock(); await assertNoForeignBank() }
 export async function makeBank(readings: string[]) {
-  await acquireBankLock()
+  await acquireEmptyBank()
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lifecycle-b-')), 'bank.json')
   try { execFileSync('node', LOCAL ? ['scripts/local-stack.cjs', 'bank', 'create', `--dir=${process.env.LOCAL_STACK_DIR}`, `--out=${file}`, `--readings=${readings.join(',')}`, '--per-outcome=10', '--variants=2'] : ['scripts/fixture-bank.cjs', 'create', `--confirm-target=${TARGET}`, `--out=${file}`, `--readings=${readings.join(',')}`, '--per-outcome=10', '--variants=2'], { stdio: 'inherit' }) }
   catch (e) { if (fs.existsSync(file)) destroyBank(file); else releaseBankLock(); throw e }   // a half-created bank is removed by its recorded ids, never left behind
@@ -91,6 +103,33 @@ export function destroyBank(file: string) { try { execFileSync('node', LOCAL ? [
 export const bankCli = (sub: 'create' | 'destroy', args: string[]) => LOCAL
   ? ['scripts/local-stack.cjs', 'bank', sub, `--dir=${process.env.LOCAL_STACK_DIR}`, ...args]
   : ['scripts/fixture-bank.cjs', sub, `--confirm-target=${TARGET}`, ...args]
+
+/**
+ * Waits until the current document has loaded and has had no request open for half a second, ignoring Next's speculative route prefetches, and names what
+ * is still open if that never happens. Use instead of Playwright's `networkidle` on pages full of links: a prefetch cancelled before it is sent, and a
+ * read still open when the page is replaced, can be reported as started and never as finished or failed, so `networkidle` waits for them forever (the
+ * intermittent timeouts of 29 and 30 Nov 2026; the server answers the same requests in milliseconds). Call before the page navigates; call the returned function wherever the page should go quiet.
+ */
+export function idleWatch(page: Page) {
+  const open = new Map<object, string>()
+  let last = performance.now()
+  const done = (r: object) => { if (open.delete(r)) last = performance.now() }
+  page.on('request', r => {
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) open.clear()   // what the replaced document still had open is never reported either
+    if (r.headers()['next-router-prefetch']) return
+    open.set(r, `${r.method()} ${safeRoute(r.url())}`); last = performance.now()
+  })
+  page.on('requestfinished', done); page.on('requestfailed', done)
+  return async (timeout = 45_000) => {
+    await page.waitForLoadState('load')
+    const until = performance.now() + timeout
+    last = performance.now()
+    while (open.size || performance.now() - last < 500) {
+      if (performance.now() > until) throw new Error(`${page.url()} was not quiet after ${timeout} ms. Still open: ${[...open.values()].join(' | ') || 'nothing (requests kept starting)'}`)
+      await page.waitForTimeout(100)
+    }
+  }
+}
 
 /** No horizontal overflow, no console/page errors collected by the caller. */
 export async function noHorizontalOverflow(page: Page) {
@@ -117,10 +156,35 @@ export async function removeStudent(db: SupabaseClient, id: string) {
   expect.soft(error && !/not found/i.test(error.message) ? error.message : null, `cleanup of owned student ${id}`).toBeNull()
 }
 
-/** A time zone where it is `hour` o'clock right now (a fixed-offset zone, so no daylight saving), preferring one where today is not a Sunday. */
-export function zoneAtLocalHour(...hours: number[]) {
-  const utc = new Date().getUTCHours()
-  const zones = hours.map(hour => { let o = hour - utc; if (o > 14) o -= 24; if (o < -12) o += 24; return o === 0 ? 'Etc/GMT' : `Etc/GMT${o > 0 ? '-' : '+'}${Math.abs(o)}` })
-  const sunday = (zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short' }).format(new Date()) === 'Sun'
-  return zones.find(z => !sunday(z)) ?? zones[0]
+/**
+ * A first week can start after today (a self-study student onboarded on their paper day). A journey that works inside an open week, and whose behaviour
+ * needs that week to END today, moves this owned student's recorded dates back one whole week. When the week already covers today, nothing moves.
+ */
+export async function openThisWeek(userId: string, owned: string[], zone = 'Europe/London') {
+  const week = (await admin().from('planning_cycles').select('starts_at_local').eq('user_id', userId).eq('status', 'active').single().throwOnError()).data!
+  return String(week.starts_at_local) > todayInZone(zone) ? shiftStudentTimeline(userId, 1, owned) : null
+}
+/**
+ * The same paper-day student, for a journey that works today AND plans into later days of the open week: the accepted week begins today. Only the owned
+ * student's week boundary changes; its tasks keep their dates. Returns the dates it set, or null when the week already covers today.
+ */
+export async function startThisWeekToday(userId: string, zone = 'Europe/London') {
+  const today = todayInZone(zone)
+  const moved = (await admin().from('planning_cycles').update({ starts_at_local: today }).eq('user_id', userId).eq('status', 'active').gt('starts_at_local', today).select('starts_at_local, ends_at_local').throwOnError()).data!
+  return moved[0] ?? null
+}
+/** An open week that has already run past a Sunday today would be followed by a week holding only the paper day. It closes today instead, so the next week is whole. */
+export async function closeOpenWeekTodayIfSunday(userId: string, zone = 'Europe/London') {
+  const today = todayInZone(zone)
+  if (wd(today) !== 0) return
+  await admin().from('planning_cycles').update({ ends_at_local: today }).eq('user_id', userId).eq('status', 'active').lt('ends_at_local', today).throwOnError()
+}
+
+/** Save a setup edit as a student does: "Save", then confirm the preview when the change would affect accepted days. Resolves once `done` is visible or reached. */
+export async function saveSetup(page: import('@playwright/test').Page, done: () => Promise<unknown>) {
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Save changes', exact: true })
+  const finished = done().then(() => 'done' as const)
+  if (await Promise.race([finished, confirm.waitFor().then(() => 'confirm' as const).catch(() => finished)]) === 'confirm') await confirm.click()
+  await finished
 }

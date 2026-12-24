@@ -50,7 +50,7 @@ export function RoadmapView({
   examLabel: string | null
   changeExamHref: string
   position: { signals: Signals; timezone: string; gapCount: number; gaps: { id: string; name: string; progress: string; attemptId: string | null; href: string }[] } | null
-  next: { title: string; href: string; label: string } | null
+  next: { title: string; why: string; href: string; label: string } | null
   classLed: boolean
   pace: number | null
 }) {
@@ -113,7 +113,7 @@ export function RoadmapView({
         <div className="glass-hero__top">
           <div>
             <p className="glass-hero__eyebrow">{examLabel ? `Sitting ${examLabel}` : 'Your roadmap'}</p>
-            <p className="glass-hero__date">{roadmap.totalWeeks} weeks to {roadmap.targetKind === 'sitting' ? 'the target sitting' : 'the exam'}</p>
+            <p className="glass-hero__date">{roadmap.totalWeeks} week{roadmap.totalWeeks === 1 ? '' : 's'} to {roadmap.targetKind === 'sitting' ? 'the target sitting' : 'the exam'}</p>
             <p className="glass-hero__meta" style={{ marginTop: 6 }}>
               {shortDate(roadmap.startDate)} → {shortDate(roadmap.targetDate)}
               {status === 'draft' && ' · draft'}
@@ -154,7 +154,7 @@ export function RoadmapView({
           </li>)}</ul>}
           <Link href="/app/curriculum?view=readiness">See all outcome findings and untested areas</Link>
         </details>}
-        <p><strong>Next action.</strong> {next ? <><span>{next.title}.</span>{' '}<Link href={next.href}>{next.label}</Link></> : <Link href="/app">Check your next action on Home</Link>}</p>
+        <p><strong>Next action.</strong> {next ? <><span>{next.title}.</span>{' '}<span>{next.why}</span>{' '}<Link href={next.href}>{next.label}</Link></> : <Link href="/app">Check your next action on Home</Link>}</p>
       </section>
 
       <h2>What fits before the exam</h2>

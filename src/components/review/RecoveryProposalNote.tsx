@@ -17,9 +17,9 @@ export function RecoveryProposalNote({ recovery, busy, onChoose }: { recovery: R
         <li><strong>Remaining work:</strong> {h(s.numbers.owedMinutes)} across {s.numbers.owedItems} piece{s.numbers.owedItems === 1 ? '' : 's'}, counted once.</li>
         <li><strong>Additional hours to close the gap:</strong> {h(s.numbers.owedMinutes)}.</li>
         <li><strong>Fits in this draft:</strong> {h(f.placedMinutes)}{f.waitingMinutes > 0 ? `; ${h(f.waitingMinutes)} still waiting` : ''}.</li>
-        {f.carried.map(c => <li key={`${c.title}${c.date}`}><strong>Carried:</strong> {c.title}, {c.minutes} min, on {c.date}.</li>)}
-        {f.split.map(c => <li key={`s${c.title}`}><strong>In sittings:</strong> {c.title}, {c.minutes} min. {c.reason}</li>)}
-        {f.waiting.map(c => <li key={`w${c.title}`}><strong>Still waiting:</strong> {c.title}, {c.minutes} min. {c.reason}</li>)}
+        {f.carried.map((c, i) => <li key={i}><strong>Carried:</strong> {c.title}, {c.minutes} min, on {c.date}.</li>)}
+        {f.split.map((c, i) => <li key={`s${i}`}><strong>In sittings:</strong> {c.title}, {c.minutes} min. {c.reason}</li>)}
+        {f.waiting.map((c, i) => <li key={`w${i}`}><strong>Still waiting:</strong> {c.title}, {c.minutes} min. {c.reason}</li>)}
       </ul>
       {s.level === 'recovery_offered' && <>
         <p className="fine-print">{s.rule}</p>

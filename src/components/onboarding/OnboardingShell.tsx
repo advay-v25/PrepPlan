@@ -4,30 +4,17 @@ import { useHydrated } from '../ui/WhenReady'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowRight, Check, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
 import gsap from 'gsap'
 import { calm, enter } from '../flow/motion'
 import { LivePlan } from './LivePlan'
 import { STEPS, STEP_META, nextStep, previousStep, type Step } from '../../lib/onboarding/steps'
 import { ROUTES, onboardingHref } from '../../lib/routing/registry'
-import { weekdayName } from '../../lib/planning/weekday'
-import type { Weekday } from '../../lib/planning/studyWeek'
+import { PlanImpactSummary, isNotable, type PlanImpact } from './PlanImpactSummary'
 import { Button } from '../ui/Button'
 import { Notice } from '../ui/Notice'
 import { Card } from '../ui/Card'
 
-type PlanImpact = {
-  cycleChanged: boolean
-  before: { start: string; end: string; paperDay: Weekday }
-  after: { start: string; end: string; paperDay: Weekday }
-  capacityDeltaMinutes: number
-  overflowDays: { date: string; scheduledMinutes: number; newCapacityMinutes: number }[]
-}
-
-/** Whether an impact is worth a whole screen, or the edit changed nothing this matters for. */
-function isNotable(impact: PlanImpact | null | undefined): impact is PlanImpact {
-  return !!impact && (impact.cycleChanged || impact.capacityDeltaMinutes !== 0 || impact.overflowDays.length > 0)
-}
 import { ExamStep } from './steps/ExamStep'
 import { RouteStep } from './steps/RouteStep'
 import { PositionStep } from './steps/PositionStep'
@@ -76,6 +63,16 @@ export function OnboardingShell({
   // the student has seen it, so the impact screen never gets in the way of a first-time setup.
   const [impact, setImpact] = useState<{ data: PlanImpact; goTo: string } | null>(null)
   const [savedUnavailable, setSavedUnavailable] = useState<{ version: number | null; goTo: string } | null>(null)
+  // An edit that would change accepted days is shown BEFORE it is saved; `body` is exactly what was previewed, so confirming saves that and nothing else.
+  const [preview, setPreview] = useState<{ data: PlanImpact; body: string; goTo: string } | null>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (preview) heading.current?.focus()
+    else if (returnFocus.current) { returnFocus.current = false; saveButton.current?.focus() }
+  }, [preview])
 
   const handleStepChange = useCallback((newPayload: Record<string, unknown>, continueAllowed = true, reason: string | null = null) => {
     setPayload(newPayload)
@@ -100,41 +97,50 @@ export function OnboardingShell({
     if (!calm()) gsap.fromTo(root.querySelectorAll('.fl-prog li.is-current .fl-prog__fill'), { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: 'power3.out' })
   }, [step, impact, savedUnavailable])
 
-  async function save(andGo: string | null) {
+  async function save(andGo: string | null, withoutPreview = false) {
     if (saving || savedUnavailable) return
     if (step === 'plan' && (!payload?.draftId || typeof payload.expectedRevision !== 'number')) return
     setSaving(true)
     setError('')
+    setPreviewFailed(false)
+    const url = step === 'plan' ? '/api/onboarding/plan/confirm' : `/api/onboarding/${step}`
+    // An edit by a completed student carries the setup version the editor read, so a stale overlapping edit is refused instead of silently overwriting.
+    const body = preview?.body ?? JSON.stringify(editing && step !== 'plan' && typeof (state.profile as any)?.onboarding_context_version === 'number' ? { ...(payload ?? {}), expectedVersion: (state.profile as any).onboarding_context_version } : (payload ?? {}))
+    const post = async (text: string) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })).json()
+    const refused = (data: any) => {
+      setError(data.code === 'setup_changed' ? 'Your setup was changed in another tab or device after you opened this. Nothing was saved and your edits are still here. Reload to see the latest, then save again.' : (data.message || data.error || 'Could not save that')); setSaving(false); setPreview(null)
+    }
+    let committing = false
     try {
-      const url = step === 'plan' ? '/api/onboarding/plan/confirm' : `/api/onboarding/${step}`
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        // An edit by a completed student carries the setup version the editor read, so a stale overlapping edit is refused instead of silently overwriting.
-        body: JSON.stringify(editing && step !== 'plan' && typeof (state.profile as any)?.onboarding_context_version === 'number' ? { ...(payload ?? {}), expectedVersion: (state.profile as any).onboarding_context_version } : (payload ?? {})),
-      })
-      const data = await res.json()
+      if (editing && step !== 'plan' && andGo && !preview && !withoutPreview) {
+        const data = await post(JSON.stringify({ ...JSON.parse(body), preview: true }))
+        if (!data.ok) { if (data.code === 'preview_unavailable') setPreviewFailed(true); refused(data); return }
+        if (isNotable(data.impact)) { setPreview({ data: data.impact, body, goTo: andGo }); setSaving(false); return }
+      }
+      committing = true
+      const data = await post(body)
       if (!data.ok) {
-        setError(data.code === 'setup_changed' ? 'Your setup was changed in another tab or device after you opened this. Nothing was saved and your edits are still here. Reload to see the latest, then save again.' : (data.message || data.error || 'Could not save that')); setSaving(false)
+        refused(data)
         if (step === 'plan' && data.code === 'ALREADY_ACCEPTED') setAccepted(true)
         // An unknown outcome keeps this draft acceptable: repeating the same confirmation is the safe retry.
         else if (step === 'plan' && data.code !== 'UNCONFIRMED') { setInvalidReason(data.error || null); setInvalid(true); handleStepChange({}, false, 'Rebuild the preview to continue') }
         return
       }
-      // In edit mode a save that measurably changes the days ahead is shown once, here, before returning to
-      // Settings — never silently, and never by rewriting anything: the save already happened exactly as it
-      // would have without this check.
       if (data.impact?.unavailable || data.followUpUnavailable) {
+        setPreview(null)
         setSavedUnavailable({ version: data.version ?? null, goTo: andGo ?? '/app/settings' })
         setSaving(false)
         return
       }
-      if (editing && andGo && isNotable(data.impact)) { setImpact({ data: data.impact, goTo: andGo }); setSaving(false); return }
+      // The student already agreed to the previewed effect. Only an effect that differs from it (or was never shown) is put in front of them again.
+      if (editing && andGo && isNotable(data.impact) && JSON.stringify(data.impact) !== JSON.stringify(preview?.data)) { setPreview(null); setImpact({ data: data.impact, goTo: andGo }); setSaving(false); return }
       if (andGo) router.push(andGo)
       else router.refresh()
     } catch {
+      setPreview(null)
       setError(step === 'plan' ? 'The connection dropped, so it is not confirmed whether your plan saved. Press Accept again: if it already saved, you will not get a second copy.'
-        : 'The connection dropped, so it is not confirmed whether this saved. Reload to check: if your change is there it saved; if not, your edits here are kept and saving again is safe.')
+        : committing ? 'The connection dropped, so it is not confirmed whether this saved. Reload to check: if your change is there it saved; if not, your edits here are kept and saving again is safe.'
+        : 'The connection dropped while checking what this changes. Nothing was saved and your edits are still here.')
       setSaving(false)
     }
   }
@@ -180,8 +186,8 @@ export function OnboardingShell({
       <main className="fl-main">
         <div className="fl-body">
           <header className="fl-head">
-            <h1>{savedUnavailable ? 'Your changes are saved' : impact ? 'What this changes' : meta.title}</h1>
-            {savedUnavailable ? <p className="fl-blurb">Nothing in your accepted week has moved</p> : impact ? <p className="fl-blurb">Nothing has been rescheduled yet</p> : meta.blurb ? <p className="fl-blurb">{meta.blurb}</p> : null}
+            <h1 ref={heading} tabIndex={-1}>{savedUnavailable ? 'Your changes are saved' : impact ? 'What this changes' : preview ? 'Check before saving' : meta.title}</h1>
+            {savedUnavailable ? <p className="fl-blurb">Nothing in your accepted week has moved</p> : impact ? <p className="fl-blurb">Nothing has been rescheduled yet</p> : preview ? <p className="fl-blurb">Nothing is saved yet</p> : meta.blurb ? <p className="fl-blurb">{meta.blurb}</p> : null}
           </header>
 
           <div className="fl-content">
@@ -196,45 +202,30 @@ export function OnboardingShell({
               </section>
             ) : impact ? (
               <div className="ob-section">
-                {impact.data.cycleChanged && (
-                  <div className="ob-impact-row">
-                    <strong>Your study week moves</strong>
-                    <p className="fine-print">
-                      {impact.data.before.start} → {impact.data.before.end} (paper {weekdayName(impact.data.before.paperDay)}) becomes{' '}
-                      {impact.data.after.start} → {impact.data.after.end} (paper {weekdayName(impact.data.after.paperDay)})
-                    </p>
-                  </div>
-                )}
-                {impact.data.capacityDeltaMinutes !== 0 && (
-                  <div className="ob-impact-row">
-                    {impact.data.capacityDeltaMinutes > 0 ? <TrendingUp size={17} aria-hidden /> : <TrendingDown size={17} aria-hidden />}
-                    <span>
-                      <strong>{impact.data.capacityDeltaMinutes > 0 ? 'More' : 'Less'} study time ahead</strong>
-                      <p className="fine-print">About {Math.abs(Math.round(impact.data.capacityDeltaMinutes))} minutes {impact.data.capacityDeltaMinutes > 0 ? 'more' : 'less'} before this week’s paper</p>
-                    </span>
-                  </div>
-                )}
-                {impact.data.overflowDays.length > 0 && (
-                  <div className="ob-impact-row ob-impact-row--warn">
-                    <strong>{impact.data.overflowDays.length} day{impact.data.overflowDays.length === 1 ? '' : 's'} no longer fit{impact.data.overflowDays.length === 1 ? 's' : ''} what is planned</strong>
-                    <ul className="fine-print">
-                      {impact.data.overflowDays.map(d => (
-                        <li key={d.date}>{d.date}: {d.scheduledMinutes} min planned, {d.newCapacityMinutes} min available</li>
-                      ))}
-                    </ul>
-                    <p className="fine-print">Nothing has moved. Open Calendar to trim these days.</p>
-                  </div>
-                )}
+                <PlanImpactSummary impact={impact.data} saved />
                 <Button className="ob-actions__next" onClick={() => router.push(impact.goTo)}>
                   Continue <ArrowRight size={16} aria-hidden />
                 </Button>
               </div>
-            ) : <fieldset disabled={saving || !ready} className="fl-fieldset">{StepBody}</fieldset>}
+            ) : (<>
+              {preview && (
+                <div className="ob-section" data-setup-preview>
+                  <PlanImpactSummary impact={preview.data} saved={false} />
+                  <div className="fl-row">
+                    <Button className="ob-actions__next" loading={saving} onClick={() => save(preview.goTo)}>Save changes</Button>
+                    <Button variant="text" disabled={saving} onClick={() => { returnFocus.current = true; setPreview(null) }}>Keep editing</Button>
+                  </div>
+                </div>
+              )}
+              {/* Hidden, not removed, while the preview is read: what the student typed stays in the editor. */}
+              <fieldset disabled={saving || !ready} className="fl-fieldset" hidden={!!preview}>{StepBody}</fieldset>
+            </>)}
 
             {error && !(step === 'plan' && invalid) && <Notice tone={accepted ? 'info' : 'danger'} role="alert">{error}{accepted && <> <Link className="prose-link" href={ROUTES.app.calendar}>Open Calendar</Link></>}</Notice>}
+            {previewFailed && <div className="fl-row"><Button variant="text" disabled={saving} onClick={() => save(editing ? returnTo : null, true)}>Save without a preview</Button></div>}
           </div>
 
-          {!impact && !savedUnavailable && <div className="fl-actions">
+          {!impact && !preview && !savedUnavailable && <div className="fl-actions">
             {back
               ? <Button variant="text" disabled={saving} onClick={() => router.push(onboardingHref(back, returnTo ?? undefined))}>
                   <ArrowLeft size={15} aria-hidden /> Back
@@ -246,6 +237,7 @@ export function OnboardingShell({
                 <span className="fl-actions__reason" aria-live="polite">{continueReason}</span>
               )}
               <Button
+                ref={saveButton}
                 className="ob-actions__next"
                 onClick={() => save(step === 'plan' ? ROUTES.app.calendar : editing ? returnTo : forward ? onboardingHref(forward) : ROUTES.app.calendar)}
                 loading={saving}

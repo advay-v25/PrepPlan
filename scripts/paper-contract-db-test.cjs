@@ -62,7 +62,9 @@ async function main(args = process.argv.slice(2)) {
     await as(a, reviewer, 'select public.confirm_item_difficulty($1,1,$2,$3) as r', [legacyId, 'standard', 'test-only: a direct application with one stated assumption'])
     const lr = await as(a, reviewer, 'select public.decide_item_review($1,1,$2,$3,false) as r', [legacyId, 'approve', 'documented decision for a legacy item'])
     ok('a reviewer can record the missing decision through the normal command, without changing the item', lr.ok === true && (await one(a, "select review_status from public.assessment_items where id=$1", [legacyId])) === 'reviewed' && (await count("select count(*) from public.item_review_decisions where item_id=$1 and decision='approve'", [legacyId])) === 1)
-    ok('and it is then eligible', (await one(a, 'select paper_item_defects($1,$2)', [stu, [legacyId]])).length === 0)
+    ok('an approval alone does not make it eligible: its rights are not confirmed', (await one(a, 'select paper_item_defects($1,$2)', [stu, [legacyId]])).length === 1)
+    await a.query("insert into public.content_rights (item_id, reference, confirmed_by) values ($1,'synthetic fixture content',$2)", [legacyId, reviewer])
+    ok('and once they are, it is eligible', (await one(a, 'select paper_item_defects($1,$2)', [stu, [legacyId]])).length === 0)
 
     console.log('\nAtomic reservation')
     const before = { bp: await count("select count(*) from public.assessment_blueprints where constraints->>'tag'=$1", [tag]) }

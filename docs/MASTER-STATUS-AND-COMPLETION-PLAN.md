@@ -2198,3 +2198,181 @@ The current assignment adds a private review package at `output/question-bank/20
 All 99 numeric formula checks pass; format/input defects zero, four carried-forward source-overlap hints and eight wording-similarity hints remain explicit. Coverage still lacks at least one proposed tier in 253 outcomes; **zero confirmed independent families and zero human approvals**. Full-schema local intake imported all 536 as draft, proved idempotent retry, changed-content refusal and atomic rollback, and produced zero routine/held-out eligible items. No hosted import/publication/role grant/model/email call occurred. The failure proxy now binds only to confirmed disposable staging, with explicit loopback identity checks and real local refusal tests; authenticated proxy acceptance is still unexecuted.
 
 Current `npm run verify` (62 constituents), canonical types, isolated production build, reference intake/determinism, environment-isolation and offline Chromium review at 1280/390px pass. Source fingerprint **2ed49edff3ec79be** (994 files), bank **599a2594d55c990f** (91 code/fixture files; 357 private-pack metadata records). Ordered bank content hash `721526d5ea2208470b81dba9e21fbc556dd1beaf282c05760e0a551840667726`. Evidence: `output/question-bank/2027/validation.json`. Staging still lacks public Auth/server/health keys and direct SQL DNS. End-to-end Phase 0–5 acceptance, actual eligible bank depth and external-provider checks remain blocked; no Phase 6 completion is claimed.
+
+### 9.63 Phase 7 — final week, exam and complete student journey (29 Nov 2026) — local software closed
+
+Start `95c91ec241da5795`, final code `10e2c84a8cd0b662` (1,067 files, before this entry), on HEAD `7efdaa6`. Nothing committed or deployed; no migration; isolated loopback stack only. Requirement-to-proof table, per-spec counts, exact commands, first-pass failures and cleanup: `docs/evidence/phase7-matrix-2026-11-29.json` (git-ignored, like earlier evidence files).
+
+**What changed for a student**
+- Final week: new study is proposed only where a real free stretch exists before the exam; a booked mock stays visible; sessions dated on or after the exam are named; no new mock and no catch-up recovery path is offered.
+- Exam day, a passed date and a sat exam: Home, Roadmap, Exam and Coach give the same next step; no study step is offered beside it.
+- Bringing the booked date earlier names the sessions left on or after it. Nothing is moved.
+- Fixed: a weekly review that could not be saved when 1–4 minutes of class follow-up were left unplaced.
+- Fixed: new students onboarding in the browser were stored in `Asia/Kolkata` instead of their own time zone. Profiles already stored that way are unchanged.
+
+**Proof.** Typecheck, `npm run verify`, local contracts, authority and receipt checks, route inventory, launcher test, isolated production build and client-secret audit: exit 0. All 44 lifecycle spec files ran at desktop and 390 px: 301 passed, 2 failed, 3 skipped on the first pass. The two failures (`phase6-flashcard-order`, network-idle timeout) passed 18/18 on the same build; the long-carried-work skip passed in the overlay.
+
+**Condition on that proof.** 29 Nov was a Sunday. Journey A, position-path, mock-transition, phase4-student, phase3-closeout, Home, focused, two hydration/early-input files and late-confirm fail from the checkout on a Sunday (untouched HEAD failed the same tests), because a self-study week begins Monday. They passed from a scratch copy with identical `src` and test students moved to `Etc/GMT-14`.
+
+**Open.** One intermittent "your week changed" refusal of a weekly review save in a time-shifted fixture (cause not captured; answers kept, preview again). One intermittent flashcard test timeout. Sunday-bound fixtures. The 26 Nov Calendar hydration occurrence remains monitored. Final-week Home reads 83 (long horizon 68); the exam page in the final stretch reads 73; latency not remeasured. Content, hosted verification, providers and deployment remain separate.
+
+### 9.64 Phase 7 final closeout — repeatable suites, weekly save, final-stretch cost (30 Nov 2026) — local software closed
+
+Start `10e2c84a8cd0b662` (1,067 files), full sweep `692de175a29bc01f`, final `22c3152810bc3b0e` (1,070; differs from the sweep only in `phase7-final-week.spec.ts`, rerun 4/4), HEAD `7efdaa6`, fingerprints taken before this entry. Nothing committed or deployed. No schema change (162 migrations, none touched), so the 27 Nov local install, upgrade and restore rehearsals stand ([Phase 6 status](PHASE-6-STATUS-2026-11-27.md): 162 rows, 0 checksum mismatches, restore 32 checks). Isolated loopback stack, synthetic fixtures, stubbed provider and CAPTCHA only. Runs were 29 Nov 18:55–20:34 UTC, a real **Sunday** in UTC and Europe/London (30 Nov in India). This entry replaces the Sunday condition in §9.63; §9.63 remains the record of the 29 Nov runs.
+
+**Requirement to proof**
+
+| Requirement | Proof | Result |
+|---|---|---|
+| Checked-out suites pass on a Sunday, both widths, no zone overlay or clock override | Full sweep below, 19:52–20:31 UTC; student-local dates in the evidence file | 311 passed, 0 failed, 1 skip |
+| Genuine student-local Sunday: correct week, nothing on the paper day; week ending today closes with work kept | `phase7-local-day` (Europe/London at 20:04 and 20:15 UTC Sunday; Pacific/Pago_Pago) | pass |
+| Monday and near midnight | Live Monday onboarding in Pacific/Kiritimati; planning instants Sat 23:50, Sun 00:05, Sun 10:00, Sun 23:50, Mon 00:05 in `onboarding-buffer-db-test` | 32/32 |
+| First onboarding zone, return from another zone, Calendar today, reminder time | `phase7-local-day`: browser zones on different dates; saved zone kept after reload and a second-zone return; reminder `send_at` = 18:00 local the day before | pass |
+| Weekly review: unchanged saves once; change or elapsed time refused with nothing written; answers preview again; retry returns the first receipt | `weekly-review-fit-db-test`; existing `phase5-recovery` browser stale and lost-reply cases | 13/13; pass |
+| Flashcard late-change cases, bounded waits | `phase6-flashcard-order` (production lane) | 3/3 desktop, 3/3 390 px |
+| Final-week action, waiting reasons, booked cutoff across Exam, Home, Calendar, Roadmap, Tests, Coach | `phase7-final-week` (adds identical Home/Exam list and reasons, mock on Calendar and Tests) | 4/4 |
+| Final-stretch reads and latency | table below | measured before and after |
+
+**Sunday failures: first invalid precondition and fix.** Reproduced first from the unchanged checkout (buffer 26/27; desktop: 3 production, 10 dev-fixture, 3 provider-stub failures). A self-study first week taken on Sunday starts Monday, or a week already open on Sunday has no study day left. Fixtures move only run-owned students' dates; study rules are unchanged.
+
+| Spec | Precondition | Deliberate fixture |
+|---|---|---|
+| journey-a, phase4-student, position-path | work logged or planned in a week not yet started; no later study day for repair or recall | accepted week begins today; position-path's aged week closes today so the next is whole |
+| phase5-mock-transition, hydration disclosure, focused (shortage case) | no open week today | owned week moved back one whole week |
+| focused (edit case) | task dated before the week | task dated at the week start |
+| phase3-closeout | week opened by a review holds only Sunday | owned week given three more days |
+| phase5-recovery long carried work (was skipped) | skip condition assumed no later study day | tomorrow (Sunday) or later tonight (Saturday) |
+| phase6-home, late-confirm, first-week buffer, weekly-review fit | behaviour is about study time left *today* | explicit per-test zone inside a study day (`scripts/lib/studyDayZone.ts`); on this run those students' own day was Monday |
+
+`phase6-early-input`, which §9.63 listed as Sunday-bound, passed unchanged today at both widths; its 29 Nov failure is **monitored**, cause not established. The first rerun after the fixtures had 6 production and 12 dev-fixture failures (incomplete fixtures and two wrong expectations in the new spec); the second passed 10/10 and 38/38.
+
+**Product changes**
+- Weekly review refusal, reproduced: an unchanged review read for two minutes was refused (`STALE_PROPOSAL`, saved and current source tokens equal) because the preview planned today up to the current minute. The preview now keeps the first week's 15-minute review buffer clear. After the buffer, elapsed time is still refused, now as “Some of the time this plan used has passed or is now taken”; real changes keep “Your week changed”. Each refusal logs draft and cycle ids, both tokens, guard (`time_fit` / `source_changed`) and times. The three historical `phase4-student` 409s fit this mechanism but were not captured, so they stay **monitored**.
+- Final stretch: two duplicate profile/exam reads removed (shared request-local profile; exam status already held), task and free-time reads run together, and Home starts the stretch beside its other loaders instead of after them.
+- Timezone: owner confirms no real student has onboarded; no audit or backfill. The 29 Nov browser-zone behaviour is unchanged.
+
+**Reads and latency** (local production build, loopback; 30 warm requests; `scripts/stack-read-breakdown.ts`; ms are first / p50 / p95)
+
+| Persona, route | Calls before → after | Before | After |
+|---|---|---|---|
+| Long horizon Home | 68 → 68 | 160 / 101 / 107 | 161 / 103 / 109 |
+| 40 days Home | 83 → 81 | 118 / 114 / 122 | 110 / 105 / 115 |
+| 4 days Home | 83 → 81 | 116 / 109 / 116 | 99 / 101 / 105 |
+| Long horizon Exam | 5 → 5 | 38 / 40 / 47 | 39 / 38 / 40 |
+| 40 days Exam | 73 → 71 | 84 / 84 / 88 | 86 / 83 / 93 |
+| 4 days Exam | 73 → 71 | 84 / 80 / 89 | 78 / 81 / 89 |
+
+Fresh Home stays under 69. RPCs: 3 per request (Exam long horizon 1). Largest groups on the 40-day Exam page after the change: `plan_blocks` 6, `calendar_commitments` 5, `mock_appointments`, `evidence_events`, `user_module_state`, `assessment_attempts` 4 each. A query-digest trace (dev server, before the change) showed no identical query twice in a request. Most of the Exam page's cost is the full operating state behind the shared next step (added in §9.63 so Exam agrees with Home); removing it would need a second, narrower truth, not done.
+
+**Commands and counts.** Stack: `node scripts/local-stack.cjs start`; database checks source `stack.env`. All exit 0: `tsc --noEmit`, `npm run verify`, `contracts:local`, `current-week-consistency-db-test --local`, `planned-log-db-test --local`, `phase1-frozen-paper-db-test --local`, `reminder-cursor-db-test --local`, `onboarding-buffer-db-test --local`, `weekly-review-fit-db-test`, `scoped-errors-test`, `audit:routes`, `routes:inventory`, `local-stack-app-test`, isolated build, `client-secret-audit` on that build, `exam-retake-http-test`, `coach-turn-runtime-test`, `reminder-worker-scoped-test` (the last three after the app answered).
+
+Browser: `E2E_SUITE=local-stack LOCAL_STACK=1 … npx playwright test -c playwright.lifecycle.config.ts --workers=1 <specs>`, both projects.
+
+| Lane (`local-stack-app.cjs`) | Spec files | Passed / failed / skipped |
+|---|---|---|
+| production (`start`) | 31 | 192 / 0 / 0 |
+| `dev` + `fault-upstream.cjs` (app-audit-paper, journey-a, linked-rehearsal, phase3-closeout, phase4-student, mock-transition, position-path, question-bank-adaptive) | 8 | 54 / 0 / 0 |
+| `--provider-stub` + proxy (phase5-closeout, phase5-workspace, phase6-completion, forecast, late-confirm) | 5 | 61 / 0 / 1 (late-confirm setup probe is desktop-only; desktop passed) |
+| `--turnstile-fixture` | 1 | 4 / 0 / 0 |
+
+The 29 Nov first-pass 301 / 2 / 3 and its reruns stay as §9.63 records them. The flashcard timeouts' cause was never established; the spec now waits for the change's own response and the list read that follows, and fails on any card request error.
+
+**Monitored and not covered.** The 26 Nov Calendar hydration report (captures unchanged at 2). The changed fixtures were not rerun on a weekday after these edits. By construction the week-moving helpers do nothing when the first week already covers today, and phase3-closeout's extension applies only Friday to Sunday; the Friday and Saturday paths are unrun. Other commands that plan into today (repair, class recovery, mock-report recovery, current-week plan) were not tested for the same elapsed-minute refusal. Observed, unchanged: on a Sunday before the first week, Calendar's current week says “use the next step above” with none shown. Running `phase6-home` rewrites tracked screenshots under `evidence/phase6-screens` (restored). Content, hosted verification, providers and deployment stay out of scope.
+
+**Cleanup.** 0 accounts and 0 eligible items before the stack was stopped and purged; own servers and `.next-*` outputs removed; no listeners on 3150/3199/4144; `tsconfig.json` and `next-env.d.ts` unchanged; `setup-failures.jsonl` gained no lines (the two 29 Nov harness lines remain). Supporting detail (per-spec counts, failure lines, local dates, a captured refusal, raw timings): `docs/evidence/phase7-closeout-2026-11-30.json`, git-ignored, on the owner's machine.
+
+### 9.65 Phase 7 follow-up — the five open items from §9.64 (30 Nov 2026)
+
+Start `22c3152810bc3b0e`, final `7a49dc5e99c4ba59` (1,072 files, before this entry), HEAD `7efdaa6`. Nothing committed or deployed. **One new migration, `20270214_class_recovery_start_ahead.sql`** (SHA-256 begins `e498aea2f189eb3f`): local install, upgrade and restore rehearsals exit 0 (ledger 163, 0 checksum mismatches, restore 32 checks). **Not applied to any hosted project.** The app runs without it, but until it is applied there a class-change recovery can still save a start that has passed.
+
+**One out-of-scope hosted read, by mistake.** During final cleanup a script sourced a local stack file that no longer existed, and `scripts/db.cjs` fell back to `.env.local`. Two read-only counts ran against production (`auth.users`, `student_eligible_items`). No writes, no rows printed. Any local database command must assert a loopback URL first.
+
+**1. Other commands that plan into today** (`scripts/today-planning-fit-db-test.ts`)
+
+| Command | Reproduced before | After |
+|---|---|---|
+| Current-week plan, mock-report recovery, class log | an unchanged review read for two minutes was refused | saves; refused with nothing written once its time passes; preparing again works |
+| Class-change recovery | saved a start that had already passed, then handed the same proposal back | refused (migration); a fresh proposal saves a start still ahead |
+| Repair follow-up | not a refusal risk: `accept_repair_proposal` has no time check | **unchanged**; a late accept can place work into time that has passed |
+| Coach redistribution | applies at once, no review gap | not tested |
+
+All these previews now keep the **next 15 minutes** clear, as the first week and weekly review do. Recomputed reviews carry the fitted instant in their token (accepted only inside that buffer; the database still checks the real clock). 17/17, with weekly 13/13 and first week 32/32, on a real Sunday and Monday and a simulated Friday and Saturday.
+
+**2. Calendar wording.** An empty week with no planning panel no longer says “use the next step above”. Before the first week it names the week's start and links to it. Asserted in `phase7-local-day`.
+
+**3. Exam page and Home cost.** Independent loaders now start together and two rows are shared per request. Local production build, **30 ms added to every database call** (new `delay` mode in `fault-upstream.cjs`), 20 warm requests:
+
+| Persona | Home p50 ms | Home calls | Exam p50 ms | Exam calls |
+|---|---|---|---|---|
+| Long horizon | 1230 → 492 | 68 → 66 | 112 → 109 | 5 → 5 |
+| 40 days | 1190 → 495 | 81 → 81 | 778 → 497 | 71 → 69 |
+| 4 days | 1190 → 485 | 81 → 79 | 766 → 487 | 71 → 69 |
+
+The Exam page still builds the full state behind the shared next step.
+
+**4. Other days.**
+- **Real Monday** (London 01:10–01:49 UTC, `960ee622c2b70b97`, app source identical to final): all gates exit 0 except two database/HTTP suites; browser 297 passed, 2 failed, 12 did not run, 1 skipped (desktop-only probe) across all 45 files. The failures were one cause: with Tuesday/Thursday classes the week closes on Monday, so fixtures had no later day (`class-editing`, `class-recovery-http-test`, `classlog-obligation-test`). Fixed in the fixtures: `class-editing` 14/14 (20/20 with local-day), class recovery 52/0, obligation 28/2.
+- **Simulated Friday and Saturday**: a test-only shim (session scratch, not in the repo) gave Postgres, Auth, PostgREST, Node and Chromium one shifted clock; app code unchanged. Day-dependent subset only, not all 45 files. Each day: database checks 32/13/17; dev-server lane 48 passed; Saturday production 48 passed (2 skipped) and late-confirm 15 passed (1 skip). Friday production 44 passed, 2 failed, 4 skipped, and late-confirm 13 passed, 2 failed: a wrong branch in the new local-day spec and a test that spawned `npx` (dropping the shim). Both fixed; rerun 4 passed (2 skipped) and 15 passed (1 skipped).
+- **Still open:** `phase7-final-week`'s main journey **skips** Thursday to Saturday (no zone is early in the week). The own-Sunday case skips when no zone is on Sunday.
+- **Obligation suite, 2 checks, needs an owner decision:** after a rollover, due revision fills the only study window before owed class follow-up, which waits. The unmodified HEAD test fails the same two checks on a simulated Tuesday. Behaviour unchanged.
+- `mock-continuity-test`: 71/3 on Sunday, 74/0 on Monday; day-dependent, unchanged.
+
+**5. Old incidents**
+- **`networkidle` timeouts (29 Nov early-input, flashcards): cause found.** Reproduced 5 of 10 on desktop while awake. Next's speculative prefetches, and reads open when a page is replaced, can be reported as started and never finished; the server answers the same requests in about 20 ms. `idleWatch` in `helpers.ts` ignores both and is used by the early-input and hydration specs: disclosure case 20/20, early input 26/26, hydration 4/4. Other specs still use `networkidle` and could hit it.
+- **Weekly-review 409:** mechanism fixed in §9.64; the three old occurrences were never captured. Monitored, with logging.
+- **26 Nov Calendar hydration:** not reproduced (58 repeated hydration and calendar-save cases before an intentional stop, then the sweeps); captures unchanged at 2. Monitored.
+
+**Run conditions.** The Mac slept in cycles after the lid closed at 03:38 IST, giving 12–16 minute false hangs and a 15-minute build. Results from affected runs were discarded, and two diagnoses made from them (that the clock shim broke browsers, and an earlier `networkidle` explanation) were withdrawn. Long runs now use `caffeinate -is`. Harness changes: `isolated-next.cjs` runs Next with the current Node; `local-pg.cjs` gives `pg_ctl` no injected library; `late-confirm` spawns Node, not `npx`.
+
+**Cleanup.** Both throwaway stacks purged, own servers and `.next-*` outputs removed, no listeners on 3150/3199/4144, `tsconfig.json` and `next-env.d.ts` unchanged, screenshots rewritten by `phase6-home` restored. `setup-failures.jsonl` gained one line from a discarded measurement attempt (sign-in failed through the stalling proxy). Final `tsc` and `verify` exit 0.
+
+### 9.66 Owed class follow-up before revision; clock check on repair acceptance (30 Nov 2026)
+
+Code fingerprint `56d6259b11427f48` (1,074 files), uncommitted on `7efdaa6`. Local only; nothing hosted was read or changed.
+
+**1. Order in a proposed week.** Owed class follow-up is fitted as though routine revision were not there. If any fits, the week is regenerated with that time set aside, so revision takes only what is left; repairs, new study and the paper keep their earlier priority. If none fits, the proposal is unchanged and revision keeps the slot. Waiting class work now says why, and revision that gave way is listed with the reason. The owed-work fit also counts work already accepted for those days and windows the student added. This closes the obligation-suite decision left open in §9.65.
+
+- Planner checks for both outcomes in `pulse:generate:test` (51/0). `classlog-obligation-test` 35/0, including the two checks that failed before.
+- Limit: revision and a class sitting both need about 15 minutes, so no full-week case was found where class work cannot fit but revision can. That branch is proven at the day planner; the whole-proposal check covers class work that cannot fit at all.
+
+**2. Repair follow-up acceptance.** Migration `20270215_repair_accept_time_check.sql` (sha256 `af460fedaf768289…`; 164 migrations) checks every task and the re-check against `clock_timestamp()` after the locks and before any write. A passed day or room returns `TIME_PASSED` and writes nothing; a same-key replay returns its receipt first. The preview now keeps the 15-minute review buffer and counts everything dated in those days. The page keeps the student's choices, offers a fresh preview, and lets a chosen day that no longer fits be released.
+
+- `repair-accept-time-db-test.ts` (full local stack with `--bank=fixture`): 11/0; against the old function 5 passed, 5 failed.
+- `repair:db:test` 44/0 (room is stubbed in that narrow cluster).
+
+**Also run.** `verify` 0; `classlog-plan` 99/0; `class-recovery-http` 52/0; weekly-review fit 13/0; today-planning fit 17/0; first week 32/0; install, upgrade and restore rehearsals 0; browser desktop and 390 px: class-editing, phase5-recovery, class-followup, phase1-log (production build) 48 passed, journey-a, phase4-student, phase3-closeout (dev server, fixture bank) 30 passed. Real Monday only. The full 45-file sweep was not repeated. The new refusal has no browser test of its own.
+
+**Run conditions.** Built and tested in a private copy of the checkout on a separate stack, because another run was using the checkout; the files were applied at 15:59 IST.
+
+**Before hosting.** Apply `20270214` and `20270215` (owner authorization). Without `20270215` the code runs, with no clock check on repair acceptance.
+
+### 9.67 Production migration history reconciled; full regression on the §9.66 code (30 Nov 2026)
+
+**Production (`woboyakjtgltgekwtddo`).** A first read-only check found history ending at `20270209`, with `20270210` and `20270213` absent from the schema and `20270211`, `12`, `14`, `15` applied outside the runner. A separate agent run then applied `10` and `13` and recorded all six rows in one transaction. Verified read-only afterwards: ledger 164/164, 0 pending, 0 checksum mismatches, guards present. Remaining differences from a local install on shared functions are `service_role` execute rights. This supersedes “Before hosting” in §9.66. Staging not verified.
+
+**Regression** (fingerprint `56d6259b11427f48`, private copy, loopback stack, Monday). All gates exit 0, including rehearsals, database and HTTP suites and `repair-accept-time-db-test`; `local-stack-app-test` passed on a rerun pointed at the run's own stack directory. Browser, 45 spec files, both widths: production 190 passed / 2 skipped (own-Sunday), dev-fixture 54, provider-stub 61 / 1 skipped, Turnstile 4. 0 failed. Own stack purged and copy removed.
+
+Status report: [PREPPLAN-STATUS-REPORT-2026-11-30.md](PREPPLAN-STATUS-REPORT-2026-11-30.md).
+
+### 9.68 Phase 8 — Coach, Settings, Home and accountability (30 Nov 2026) — PARTIAL
+
+Final code `02122abb2bf7028b`, uncommitted on `7efdaa6`; no new migration. Fixed a late reminder sent as "Coming up", a false "Nothing was changed" on classes finished, and three repeated Home reads; the setup impact notice now names affected sessions. Full local regression: 309 browser passed, 0 failed, 3 skipped. Partial because setup changes are not previewed before saving and three suites cannot run locally. Staging was reached twice by test scripts; test rows were removed and verified. Record: [PHASE-8-STATUS-2026-11-30.md](PHASE-8-STATUS-2026-11-30.md). Do not start Phase 9 unasked.
+
+### 9.69 Phase 8 closed locally — setup preview and remaining items (30 Nov–1 Dec 2026)
+
+Final code `9d5245343d6c4d55`, uncommitted on `7efdaa6`. Supersedes the partial verdict in §9.68. Setup changes are now previewed before saving; the two hosted-only Coach database tests run locally; deletion with files passes against a storage stand-in. Also fixed: Coach offering an out-of-order move, a confirm/task-write deadlock, random same-day sitting order in the weekly review, abandoned reminder jobs, and two list and wording defects. Three additive migrations (`20270216`–`18`, 167 total), **applied to no hosted project**. Full local regression: gates pass; browser 315 passed, 0 failed, 3 skipped. Owed before release: those migrations, real Storage and provider proof, question provenance, deployment. Detail: [PHASE-8-STATUS-2026-11-30.md](PHASE-8-STATUS-2026-11-30.md). Phase 9 not started.
+
+### 9.70 Account deletion wording and mock reminders after a retake (2 Dec 2026)
+
+Two owner decisions from §9.69 implemented, uncommitted, local only. Deletion says "wasn’t deleted" only on proof and "couldn’t confirm" otherwise, with a privacy-safe log line distinguishing the two; mock reminders resume after an explicit sitting activation only for planned, opted-in mocks before the new exam, never twice. Tests, results and the one test changed (settings preview used a Monday window): [PHASE-8-STATUS-2026-11-30.md](PHASE-8-STATUS-2026-11-30.md), last section. No new migration.
+
+
+**§9.71 Phase 8 final regression closeout (7 Dec 2026).** Saturday rollover fixed once in `prospectiveWeek`/`readWeekForDate` (self-study, Saturday-ending cycle: next cycle runs through the next full Monday-Sunday week), `saturday:rollover:test` 43/0, final fingerprint `06ac78e12d147401`. Verdict partial: the Saturday browser journey needs a real student-local Saturday (Fri 11 Dec 11:00 UTC onward). Details: `docs/PHASE-8-STATUS-2026-11-30.md`.
+
+**§9.72 Phase 8 final completion pass (7–8 Dec 2026).** Rollover is exactly Monday-Sunday; the Sunday after a Saturday-ended self-study cycle is in no cycle (replaces §9.71's 8-day cycle). Fingerprint `cf08c873d586d7be`; gates, suites and all weekday-runnable lanes pass. Partial until `scripts/phase8-lanes.sh weekend weekend prod` runs on Sat 12 Dec from 17:30 IST. See `docs/PHASE-8-STATUS-2026-11-30.md`.
+
+**§9.73 Phase 9 release preparation (9 Dec 2026).** Question eligibility now needs an owner-registered human approval and a rights record (`20270219`, not applied anywhere hosted); loader fenced to loopback; revoked reviewers lose commands; readiness checks admission. Local release engineering complete except the weekend cases; content not cleared; hosted not started; beta closed. Record and owner checklist: `docs/PHASE-9-RELEASE-RECORD.md`.
+
+**§9.74 Phase 9 final closeout (10 Dec 2026).** Fixed: inviting an existing account admitted nobody. Added the exposure report, response draft, local target fences and a reminder-workflow gate. Full local matrix passed on `b37ab0d78bb43665` (321 browser passed, 0 failed, 27 skipped), uncommitted on `b27cce4`. Local release engineering partial until the 12 Dec weekend run; content contained locally, not applied to production; hosted not started; beta closed. See `docs/PHASE-9-RELEASE-RECORD.md`.
+
+**§9.75 Hosted state (11 Dec 2026).** Production has `20270216`–`19` applied; eligible pools 0; the 1,040 were the preview bank, with no recorded delivery; pre-migration dump restored and checked. Admission still open, owner account not bound. Password rotated and reminders disabled (owner). Weekend run 12 Dec; beta closed.

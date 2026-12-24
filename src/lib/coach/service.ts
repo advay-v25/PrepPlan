@@ -1,4 +1,5 @@
 import { getCurrentAdaptation } from '../planning/weeklyReview/adaptationRecord'
+import { onceMoreOnDeadlock } from '../supabase/deadlock'
 import { createAdminClient } from '../supabase/admin'
 import { tagReads } from '../ops/readTrace'
 import { boundedStage } from '../ops/requestBudget'
@@ -117,9 +118,15 @@ async function resolvePlacement(userId: string, t: NonNullable<Awaited<ReturnTyp
       const alt = pickSlot(occupants, r.date, mins, start, t.id, windows)
       return { state: 'ask', ask: `${clock(start)} on ${dayLabel(r.date)} is taken by “${hit[0].occupant.title}”.${alt === null ? ' I found no free slot of that length inside your study hours that day; pick another day or time.' : ` The nearest free time inside your study hours is ${clock(alt)}. Say “${clock(alt)}” to use it, or give another time.`}` }
     }
-    return ok(start, insideWindows(windows, start, mins), true)
+    return inOrder(userId, t.id, mins, ok(start, insideWindows(windows, start, mins), true))
   }
-  return ok(pickSlot(occupants, r.date, mins, t.startsAt ? utcToZonedParts(new Date(t.startsAt), ctx.timezone).minutesOfDay : null, t.id, windows), true, false)
+  return inOrder(userId, t.id, mins, ok(pickSlot(occupants, r.date, mins, t.startsAt ? utcToZonedParts(new Date(t.startsAt), ctx.timezone).minutesOfDay : null, t.id, windows), true, false))
+}
+
+/** The move command's own sitting-order rule, asked first so a move it would refuse is explained instead of offered. If it cannot be read, the command still refuses at Confirm. */
+async function inOrder(userId: string, taskId: string, minutes: number, p: Extract<NonNullable<CoachSituation['placement']>, { state: 'ok' }>): Promise<CoachSituation['placement']> {
+  const { data } = await tagReads('order', async () => await createAdminClient().rpc('sitting_order_conflict', { p_user: userId, p_task: taskId, p_date: p.date, p_starts: p.startsAt, p_minutes: minutes }))
+  return data ? { state: 'ask', ask: `Moving it to ${p.dateLabel} would break the order you planned: ${data}. Nothing is suggested for that. Move the other sitting first, or choose a different day.` } : p
 }
 
 /**
@@ -271,7 +278,7 @@ async function loadCoachWorldUncached(userId: string, intent: CoachIntent, now =
       adaptation: adaptation ? { headline: adaptation.headline, lighter: adaptation.lighter, optionalMinutes: adaptation.optionalMinutes, waiting: adaptation.waiting } : null,
       revision: revisionOverview ? { inPlan: revisionOverview.inPlan.length, eligible: revisionOverview.eligible,
         next: revisionOverview.next.slice(0, 3).map(n => ({ name: n.name, href: `/app/curriculum/${n.topic}/${n.readingId}`, why: n.why[0] ?? '' })) } : null,
-      recovery: recovery ? { level: recovery.level, headline: recovery.headline, why: recovery.why, owedHours: recovery.numbers.extraHours, weeksToClear: recovery.numbers.weeksToClear, chosen: recovery.chosen, paths: recovery.paths.map(p => p.label), tradeoff: recovery.tradeoff?.summary ?? null } : null,
+      recovery: recovery ? { level: recovery.level, headline: recovery.headline, why: recovery.why, owedHours: recovery.numbers.extraHours, weeksToClear: recovery.numbers.weeksToClear, chosen: recovery.chosen, finalWeek: recovery.finalWeek, paths: recovery.paths.map(p => p.label), tradeoff: recovery.tradeoff?.summary ?? null } : null,
       mockTransition: transition?.available ? { headline: transition.headline, verdict: transition.verdict, why: transition.why, gaps: transition.gaps.slice(0, 3).map(g => g.name), addsMock: transition.proposal.adds.length > 0, costOfWaiting: transition.costOfWaiting } : null,
       mockReport: extra.reportId ? describeMockReport(selReport, true) : describeMockReport(reports?.[0] ?? null, false),
       mockReportUnavailable: Boolean(extra.reportId) && !selReport,
@@ -381,7 +388,7 @@ export async function decideProposal(db: SupabaseClient, userId: string, proposa
 
   // One transaction: validate every reviewed task, apply them through the existing atomic task command, write the receipt.
   // A repeat returns the same receipt; a stale proposal changes nothing. The student's own session is used, so ownership is enforced inside.
-  const { data, error } = await db.rpc(p.kind === 'move_task' ? 'confirm_coach_move' : 'confirm_coach_proposal', { p_proposal_id: proposalId })
+  const { data, error } = await onceMoreOnDeadlock(() => db.rpc(p.kind === 'move_task' ? 'confirm_coach_move' : 'confirm_coach_proposal', { p_proposal_id: proposalId }))
   if (error) {
     console.error('[coach confirm]', error.message)
     return { ok: false, code: 'INVALID', error: 'That could not be confirmed, and nothing was changed. Check Calendar, then ask again.' }

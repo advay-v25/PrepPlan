@@ -25,11 +25,11 @@ import { EmptyWeekPlan } from '../../../components/calendar/EmptyWeekPlan'
 import { getCurrentWeekPlanState } from '../../../lib/planning/currentWeek/service'
 import { cycleAcceptedBy } from '../../../lib/planning/cycleProvenance'
 import { onboardingHref } from '../../../lib/routing/registry'
-import { getStudyWeekContext, weekForDate } from '../../../lib/planning/schedule'
+import { betweenCycles, getStudyWeekContext, weekForDate } from '../../../lib/planning/schedule'
 import { PeriodAppointments } from '../../../components/calendar/PeriodAppointments'
 import { loadCalendarWeek } from '../../../lib/planning/calendarData'
 import {
-  WEEKDAY_NAMES, addDays, formatWeekRange, parseLocalDate, todayInZone, type Weekday,
+  WEEKDAY_NAMES, addDays, formatWeekRange, parseLocalDate, todayInZone, weekdayOf, type Weekday,
 } from '../../../lib/planning/studyWeek'
 import { ActivationPrompt } from '../../../components/calendar/ActivationPrompt'
 import { getClassLogContext, listSavedClassLogs, savedClassSessionForOccurrence } from '../../../lib/planning/classlog/service'
@@ -99,6 +99,12 @@ async function CalendarContent({ searchParams }: CalendarProps) {
   // Re-resolving the same date from recurring weekdays alone loses a variable
   // candidate's already-resolved next-class anchor.
   if (weekParam && !(weekParam >= base.week.startDate && weekParam <= base.week.endDate)) week = await weekForDate(user.id, weekParam)
+  // A week that ended on a Saturday can be followed by a Sunday that is in no plan. It is shown at the end of that week, so its bookings stay
+  // reachable; no stored date changes and nothing new is placed there (`planEnd` stays the plan's own last day).
+  const planEnd = week.endDate
+  const after = addDays(planEnd, 1)
+  const restDay = weekdayOf(planEnd) === 6 && await betweenCycles(user.id, after) ? after : null
+  if (restDay) week = { ...week, endDate: restDay, days: [...week.days, restDay] }
 
   const ctx = { ...base, week }
   const isCurrentWeek = week.startDate === base.week.startDate
@@ -206,12 +212,18 @@ async function CalendarContent({ searchParams }: CalendarProps) {
   const donePct = tasks.length ? Math.round((done / tasks.length) * 100) : 0
   const scheduledTopics = [...new Set(tasks.filter(e => e.taskType !== 'diagnostic').map(e => e.conceptName).filter((n): n is string => !!n))]
   const assessmentStage = paperState ? stageFromWeeklyPrimary(paperState.primary) : tasks.some(e => e.taskType === 'diagnostic') ? 'scheduled_paper' as const : 'weekly_checkpoint' as const
-  const paperDate = tasks.find(e => e.taskType === 'diagnostic')?.localDate ?? week.endDate
+  const paperDate = tasks.find(e => e.taskType === 'diagnostic')?.localDate ?? planEnd
   const milestone = progress?.currentMilestone ?? null
   const weekNo = progress ? Math.min(progress.weeksElapsed + 1, progress.totalWeeks) : null
   const classLogLink = classLog?.classLed && classLog.cycle && classLog.classDates.length > 0
     ? { href: '/app/calendar/log-class', label: classLog.occurrences.some(o => o.status === 'pending') ? `Log class (${classLog.occurrences.filter(o => o.status === 'pending').length})` : 'Log a class' }
     : null
+
+  // "The next step above" exists only when the planning panel is on the page (the current week). Any other empty week says where its plan is.
+  const emptyWeekNote = weekPlan
+    ? weekPlan.kind === 'awaiting_class_input' ? 'Your classes guide the study order. Use the next step above to organise the follow-up work.' : weekPlan.kind === 'intentionally_empty' ? 'You can add commitments or review a plan whenever you are ready.' : 'Use the next step above to prepare study blocks around your classes and commitments.'
+    : base.week.startDate > week.endDate ? <>Your current study week starts on {shortDay(base.week.startDate)}. <Link href={`/app/calendar?week=${base.week.startDate}&view=agenda`} className="prose-link">Open that week</Link>.</>
+    : isFuture ? 'Work is placed here when you review the week before it.' : null
 
   return (
     <main className="page-content calendar-page">
@@ -235,8 +247,9 @@ async function CalendarContent({ searchParams }: CalendarProps) {
       {needsActivation && <ActivationPrompt />}
       {weekPlanFailed && <SectionFailed what="Your current-week planning status" />}
       {weekPlan && <EmptyWeekPlan ownerId={user.id} state={weekPlan} autoOpen={plan === 'review' && !change} />}
+      {restDay && <Notice tone="info" role="status"><span data-between-plans>{shortDay(restDay)} is between your weekly plans: no study is planned for it. Anything booked that day is shown here.</span></Notice>}
       {badWeek && <Notice tone="info" role="status"><span data-bad-week>That date link was not valid, so this is the current week.</span></Notice>}
-      {examStatusForBanner?.phase === 'sat' &&<Notice tone="info" role="status"><span data-exam-sat>You told us you sat the exam on {examStatusForBanner.satOn}, so study prompts are paused. Your plan stays here as history.</span> <Link href="/app/exam" className="prose-link">Optional follow-up</Link></Notice>}
+      {examStatusForBanner?.phase === 'sat' &&<Notice tone="info" role="status"><span data-exam-sat>You told us you sat the exam on {examStatusForBanner.satOn}, so study prompts are paused. Anything still listed is history: none of it is waiting for you.</span> <Link href="/app/exam" className="prose-link">Optional follow-up</Link></Notice>}
       {examStatusForBanner?.phase === 'awaiting_status' && <Notice tone="warn" role="status"><span data-exam-ask>{examStatusForBanner.note}</span> <Link href="/app/exam" className="prose-link">Tell us what happened</Link></Notice>}
       {isHistory && <Notice tone="info" role="status"><span data-history-week>This is a past week, shown as it was recorded. {tasks.length > 0 ? `${done} of ${tasks.length} planned session${tasks.length === 1 ? '' : 's'} were completed.` : 'Nothing planned was recorded for it.'}{' '}<Link href="/app/calendar" className="prose-link">Open this week</Link></span></Notice>}
       {isFuture && <Notice tone="info" role="status"><span data-future-week>Forecast: this week is ahead of your current plan, so no study work is accepted for it yet. You can arrange classes, commitments and mocks here. Your weekly review prepares the study work when the current week closes. <Link href="/app/calendar" className="prose-link">Open your current week</Link>.</span></Notice>}
@@ -349,11 +362,11 @@ async function CalendarContent({ searchParams }: CalendarProps) {
           <p>
             Your week runs {formatWeekRange(week, locale)} and ends on {WEEKDAY_NAMES[ctx.anchorDay]}.{' '}
             {onboardingDone
-              ? weekPlan?.kind === 'awaiting_class_input' ? 'Your classes guide the study order. Use the next step above to organise the follow-up work.' : weekPlan?.kind === 'intentionally_empty' ? 'You can add commitments or review a plan whenever you are ready.' : 'Use the next step above to prepare study blocks around your classes and commitments.'
+              ? emptyWeekNote
               : 'Finish your setup so PrepPlan can propose work around your classes and commitments.'}
           </p>
           {!isHistory && <div className="calendar-empty__actions">
-            <CommitmentQuickAdd openNextClass={action === 'add-next-class'} defaultDate={today >= week.startDate && today <= week.endDate ? today : week.startDate} />
+            <CommitmentQuickAdd openNextClass={action === 'add-next-class'} defaultDate={today >= week.startDate && today <= planEnd ? today : week.startDate} />
             <Link href={onboardingDone ? '/app/settings' : '/onboarding'} className="secondary-button">
               {onboardingDone ? 'Adjust my setup' : 'Set up my week'}
             </Link>
@@ -381,7 +394,7 @@ async function CalendarContent({ searchParams }: CalendarProps) {
 
       {/* Mock administration follows the week itself: this week's study work comes first. */}
       {!isHistory && <CheckpointPanel view={checkpointView} review={checkpointReview} today={today}
-        defaultDate={today >= week.startDate && today <= week.endDate ? today : week.startDate} />}
+        defaultDate={today >= week.startDate && today <= planEnd ? today : week.startDate} />}
       {!isHistory && <MockReportsStrip reports={reportsR?.reports ?? []} waiting={waitingR} unstructured={unstructuredR} failed={!reportsR || recoveryReadFailed} />}
 
       <footer className="cal-foot">

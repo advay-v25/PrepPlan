@@ -12,11 +12,13 @@ export type QueueFilters = { topic?: string; reading?: string; outcome?: string;
 export type QueueRow = {
   id: string; version: number; state: ItemState; stem: string; readingId: string; readingLabel: string; topicName: string
   outcomeId: string | null; outcomeTitle: string | null; heldOut: boolean; familyKnown: boolean; familyStatus: 'confirmed' | 'provisional' | 'unknown'; difficulty: string | null; batchLabel: string | null
-  legacyReview: boolean; disagreement: boolean; blockers: string[]; supersedes: string | null
+  legacyReview: boolean; notServable: boolean; disagreement: boolean; blockers: string[]; supersedes: string | null
 }
 export type Queue = {
   rows: QueueRow[]; page: number; pageCount: number; total: number
   stateTotals: Record<ItemState, number>; allTotal: number; legacyUnrecorded: number; agreement: { approved: number; decided: number }
+  /** What students can actually be given now, from the eligibility views. */
+  servable: { routine: number; heldOut: number }
   topics: { id: string; name: string }[]; readings: { id: string; label: string; topicId: string }[]; batches: { id: string; label: string }[]
   outcomes: { id: string; label: string }[]
 }
@@ -76,6 +78,12 @@ export async function loadQueue(f: QueueFilters): Promise<Queue> {
     readingScope && readingScope.length === 1 ? admin.from('reading_los').select('id, code, title').eq('reading_id', readingScope[0]).order('sequence').then(r => r.data ?? []) : Promise.resolve([] as any[]),
   ])
   const approved = new Set(allApprovals.map(a => a.item_id))
+  // "Reviewed" is not the same as available to students: that also needs an authorised person's approval and a rights record (the two eligibility views).
+  const [servableHere, routineServable, heldOutServable] = await Promise.all([
+    ids.length ? Promise.all(['student_eligible_items', 'rehearsal_eligible_items'].map(v => admin.from(v).select('id').in('id', ids).throwOnError())).then(r => new Set(r.flatMap(x => (x.data ?? []).map((i: any) => i.id as string)))) : Promise.resolve(new Set<string>()),
+    admin.from('student_eligible_items').select('id', { count: 'exact', head: true }).throwOnError().then(r => r.count ?? 0),
+    admin.from('rehearsal_eligible_items').select('id', { count: 'exact', head: true }).throwOnError().then(r => r.count ?? 0),
+  ])
   const decisionRows = await readAll<{ decision: string }>((a, z) => admin.from('item_review_decisions').select('id, decision').in('decision', ['approve', 'reject', 'return']).order('id').range(a, z))
   const agreement = { approved: decisionRows.filter(d => d.decision === 'approve').length, decided: decisionRows.length }
   const legacyUnrecorded = reviewedAll.filter(i => !approved.has(i.id)).length
@@ -97,6 +105,7 @@ export async function loadQueue(f: QueueFilters): Promise<Queue> {
       outcomeId: i.outcome_id, outcomeTitle: o ? `${o.code}. ${o.title}` : null, heldOut: i.held_out, familyKnown: Boolean(i.family_id), familyStatus: !i.family_id ? 'unknown' : (i.fam?.construction_status ?? 'confirmed'), difficulty: i.intended_difficulty ?? null,
       batchLabel: i.batch_id ? (batchById.get(i.batch_id) ?? 'batch') : null,
       legacyReview: i.review_status === 'reviewed' && !approvedHere.has(i.id),
+      notServable: i.review_status === 'reviewed' && !servableHere.has(i.id),
       disagreement: validations.some((v: any) => v.item_id === i.id && v.status === 'HUMAN_REVIEW' && (v.item_version ?? 1) === i.item_version),
       blockers: blockers.get(i.id) ?? [], supersedes: i.supersedes_item_id,
     }
@@ -104,6 +113,7 @@ export async function loadQueue(f: QueueFilters): Promise<Queue> {
 
   return {
     rows, page, pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)), total, stateTotals, allTotal, legacyUnrecorded, agreement,
+    servable: { routine: routineServable, heldOut: heldOutServable },
     topics, readings: readings.map(r => ({ id: r.id, label: `Reading ${r.reading_no}: ${r.title}`, topicId: r.topic_id })),
     batches: allBatches as { id: string; label: string }[],
     outcomes: outcomeOptions.map((o: any) => ({ id: o.id, label: `${o.code}. ${o.title}` })),

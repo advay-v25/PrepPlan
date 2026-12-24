@@ -6,7 +6,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import { createStudent } from '../../../scripts/lib/e2eSession'
-import { admin, login, noHorizontalOverflow, recorder, RUN } from './helpers'
+import { admin, login, noHorizontalOverflow, recorder, RUN, openThisWeek } from './helpers'
 import { todayInZone } from '../../../src/lib/planning/studyWeek'
 
 const db = admin(), rec = recorder(), owned: string[] = []
@@ -34,7 +34,9 @@ const events = async (id: string, type: string) => (await db.from('task_events')
 test('Calendar edit control: move a task, then defer another and place it back (one moved event with reopened:true)', async ({ page }) => {
   await login(page, db, S.email)
   // Generated work may all be split. Create two independent tasks through the ordinary owned command.
-  const date = todayInZone('Europe/London')
+  // Today, unless the accepted week has not started yet (a first week taken on the paper day starts tomorrow).
+  const { data: week } = await db.from('planning_cycles').select('starts_at_local').eq('user_id', S.id).eq('status', 'active').single().throwOnError()
+  const today = todayInZone('Europe/London'), date = String(week!.starts_at_local) > today ? String(week!.starts_at_local) : today
   const independent = async (title: string) => {
     const response = await page.request.post('/api/tasks', { data: { key: crypto.randomUUID(), title, date, durationMinutes: 20, acceptWarnings: true } })
     expect(response.status()).toBe(200)
@@ -73,6 +75,7 @@ test('actual-bank shortage: the student is told, no paper-start action is offere
   const { count: ids } = await db.from('student_eligible_items').select('id', { count: 'exact', head: true }).throwOnError()
   if (ids === null) throw new Error('Could not count the actual bank.')
   test.skip(ids > 0, `eligible inventory exists (${ids} items, possibly another worker's fixture bank): this is not an actual-shortage run`)
+  await openThisWeek(S.id, owned)   // learning logged today must belong to an open week
   await login(page, db, S.email)
   const t = S.tasks.find(task => task.lm_id)
   expect(t, 'the fixture needs a mapped reading').toBeTruthy()

@@ -4,12 +4,12 @@ import { createAdminClient } from '../../supabase/admin'
 import { addDays, todayInZone, weekdayOf, type Weekday } from '../studyWeek'
 import { expandCommitment } from '../mutations'
 import { dailyFreeRanges, minutesBetween } from '../pulse/capacity'
+import { fitFrom, reviewedFit, sameReview, stampReview } from '../pulse/firstCycle'
 import { subtractOverlaps } from '../pulse/capacity'
 import { getActiveRoadmap } from '../../curriculum/roadmapService'
 import { SEEDED_MINUTES_PER_EFFORT_UNIT } from '../../curriculum/roadmap'
 import {
-  planClassConsolidation, sittingCeiling, coveredUnits, type Carryover, type Extent, type LoggedItem, type Pressure, type PlannedTask,
-} from './consolidation'
+  planClassConsolidation, sittingCeiling, coveredUnits, type Carryover, type Extent, type LoggedItem, type Pressure, type PlannedTask, owedMinutes } from './consolidation'
 import { sittingText, sittingSuffix } from './taskText'
 import { readAll } from '../../supabase/readAll'
 import { classEntryIdentity } from './identity'
@@ -259,7 +259,7 @@ export async function loadOutcomes(ids: string[]): Promise<Map<string, OutcomeIn
 const NEW = 'new'
 
 /** Pure read: what confirming this log would add to the cycle. */
-export async function previewClassLog(userId: string, input: LogInput, now = new Date()): Promise<PlannedClassLog | Extract<ClassLogPreview, { ok: false }>> {
+export async function previewClassLog(userId: string, input: LogInput, now = new Date(), from = fitFrom(now)): Promise<PlannedClassLog | Extract<ClassLogPreview, { ok: false }>> {
   const ctx = await getClassLogContext(userId, now)
   if (!ctx.classLed && !input.sessionId) return { ok: false, code: 'not_class_led', message: 'Class logging is for students with a class schedule.' }
   const cycle = ctx.classLed ? ctx.cycle : await getClassLogWeek(userId)
@@ -364,7 +364,7 @@ export async function previewClassLog(userId: string, input: LogInput, now = new
     meta.set(k, { outcome: o, extent: i.extent, revision: input.kind === 'revision', note: i.portionNote?.slice(0, 300) ?? null, classDate: input.classDate, classLabel: prior?.classLabel ?? thisClass.label, classOriginalDate: prior?.classOriginalDate ?? thisClass.original })
   }
 
-  // Rooms: only time that still exists. Today: from now; later dates: their real windows. Each day's contiguous free ranges, less what is already
+  // Rooms: only time that still exists. Today: from `from` (after the review buffer); later dates: their real windows. Each day's contiguous free ranges, less what is already
   // accepted for that date: a timed task takes its exact interval, an untimed one is packed whole (largest first) into the largest gap that holds it.
   // apply_class_log re-derives the same room under the scheduling lock (class_day_packs), so a stale preview is refused, never over-filled.
   const earliest = today > input.classDate ? today : addDays(input.classDate, 1)
@@ -373,7 +373,7 @@ export async function previewClassLog(userId: string, input: LogInput, now = new
     .eq('user_id', userId).gte('local_date', earliest).lt('local_date', cycle.endsAt).is('cancelled_at', null).order('id').range(a, z))
   const days: { date: string; capacityMinutes: number; gaps: number[] }[] = []
   for (let d = earliest; d < cycle.endsAt; d = addDays(d, 1)) {
-    const gaps = await roomOfDay(userId, d, cycle.timezone, now, (dayTasks ?? []).filter(t => t.local_date === d))
+    const gaps = await roomOfDay(userId, d, cycle.timezone, from, (dayTasks ?? []).filter(t => t.local_date === d))
     days.push({ date: d, capacityMinutes: gaps.reduce((s, g) => s + g, 0), gaps })
   }
 
@@ -411,7 +411,7 @@ export async function previewClassLog(userId: string, input: LogInput, now = new
   const carry = plan.carryover.map(c => ({ title: c.title, reason: c.reason, remainingMinutes: c.remainingMinutes ?? 0, placedMinutes: c.placedMinutes ?? 0, itemKey: c.itemKey ?? null, classDate: (itemInfo.get(c.itemKey ?? '')?.classDate ?? input.classDate), classLabel: itemInfo.get(c.itemKey ?? '')?.classLabel ?? thisClass.label }))
   const placedMinutes = tasks.reduce((n, t) => n + t.minutes, 0)
   const summary = { maxSittingMinutes: maxSitting, placedMinutes, remainingMinutes: carry.reduce((n, c) => n + c.remainingMinutes, 0), usableMinutes: days.reduce((n, d) => n + d.capacityMinutes, 0) }
-  const fingerprint = classLogFingerprint({ cycleId: cycle.id, verificationDate: cycle.endsAt, tasks, carryover: carry, pressure: plan.pressure, skippedStudied, maxSitting })
+  const fingerprint = stampReview(classLogFingerprint({ cycleId: cycle.id, verificationDate: cycle.endsAt, tasks, carryover: carry, pressure: plan.pressure, skippedStudied, maxSitting }), from)
 
   return {
     ok: true, cycleId: cycle.id, tasks, carryover: carry,
@@ -477,12 +477,12 @@ export async function confirmClassLog(
   }
   const first = await replayOf(); if (first) return first
 
-  const preview = await previewClassLog(userId, input, now)
+  const preview = await previewClassLog(userId, input, now, reviewedFit(input.fingerprint, now))
   if (!preview.ok) {
     const raced = await replayOf(); if (raced) return raced
     return { ok: false, code: preview.code, message: preview.message }
   }
-  if (preview.fingerprint !== input.fingerprint) {
+  if (!sameReview(preview.fingerprint, input.fingerprint)) {
     // A concurrent request with the SAME key may have committed between the check above and this preview: that is a replay, not a changed week.
     const raced = await replayOf(); if (raced) return raced
     return { ok: false, code: 'preview_changed', message: 'Your week changed since you previewed it. Review the update again.', preview }
@@ -560,9 +560,9 @@ export async function confirmClassLogUpdate(
   const { data: receipt } = await admin.from('class_log_updates').select('idempotency_key').eq('user_id', userId).eq('idempotency_key', input.idempotencyKey).maybeSingle().throwOnError()
   if (receipt) return call(null, {}, []) // the receipt answers (or refuses a different request); nothing is re-planned
 
-  const preview = await previewClassLog(userId, input, now)
+  const preview = await previewClassLog(userId, input, now, reviewedFit(input.fingerprint, now))
   if (!preview.ok) return { ok: false, code: preview.code, message: preview.message }
-  if (preview.fingerprint !== input.fingerprint) {
+  if (!sameReview(preview.fingerprint, input.fingerprint)) {
     const raced = await admin.from('class_log_updates').select('idempotency_key').eq('user_id', userId).eq('idempotency_key', input.idempotencyKey).maybeSingle()
     if (raced.data) return call(null, {}, [])
     return { ok: false, code: 'preview_changed', message: 'Your week changed since you previewed it. Review the update again.', preview }
@@ -629,7 +629,7 @@ export async function loadClassObligations(userId: string, activeCycleId: string
     out.push({
       sessionId: it.session_id as string, outcomeId: it.outcome_id as string, classDate: s.class_date as string, kind: s.kind as ClassKind, extent,
       note: (it.portion_note as string | null) ?? null, planned, legacy,
-      classLabel: (s as any).commitment_id ? labelOf.get((s as any).commitment_id) ?? null : 'Your own session', classOriginalDate: ((s as any).occurrence_date as string | null) ?? null, allocated, remaining: Math.max(0, planned - allocated),
+      classLabel: (s as any).commitment_id ? labelOf.get((s as any).commitment_id) ?? null : 'Your own session', classOriginalDate: ((s as any).occurrence_date as string | null) ?? null, allocated, remaining: owedMinutes(planned, allocated),
       maxOrdinal: Math.max(mine.length, ...mine.map(r => Number(r.sitting_ordinal ?? 0))),
       groupId: (mine.find(r => r.scope_group_id)?.scope_group_id as string | undefined) ?? null, lastId: (last[last.length - 1]?.id as string | undefined) ?? null,
     })

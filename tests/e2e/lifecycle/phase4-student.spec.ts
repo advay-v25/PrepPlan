@@ -6,12 +6,13 @@
  * BROWSER-DRIVEN: preview, failed preview read, Start, every answer with confidence, a lost answer-save response and its Retry, refresh/resume, submit, result,
  * Curriculum and Coach agreement, repair preview and acceptance, Calendar repair work, the re-check (refused before the spacing, started after) and its result.
  */
+import { todayInZone } from '../../../src/lib/planning/studyWeek'
 import { test, expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import { createStudent, FRESH_STUDENT_ONBOARDING } from '../../../scripts/lib/e2eSession'
 import { shiftStudentTimeline } from '../../../scripts/lib/timeFixture'
 import { releaseBankLock } from '../../../scripts/lib/bankLock'
-import { admin, login, makeBank, destroyBank, noHorizontalOverflow, recorder, RUN, J, addDays } from './helpers'
+import { admin, login, makeBank, destroyBank, noHorizontalOverflow, recorder, RUN, J, addDays, startThisWeekToday } from './helpers'
 
 const db = admin(), rec = recorder(), owned: string[] = []
 let bankFile: string | null = null, bankRecord: any = null
@@ -101,6 +102,7 @@ const itemsOf = async (attemptId: string) => {
 
 test('SEEDED setup: student, two finished readings with confirmed scope, a fixture bank, and one finished reading that has no questions', async () => {
   const st = await createStudent(db, `p4${RUN}`, { onboard: true, onboarding: FRESH_STUDENT_ONBOARDING, register: id => owned.push(id) })
+  await startThisWeekToday(st.id)   // scope is logged today and repairs are planned into later days of the open week
   S.id = st.id; S.email = st.email
   await rec.api('onboarding through the real onboarding API (seeded, not browser-driven here; journey-a drives onboarding in the UI)', async () => {
     S.cycle = (await db.from('planning_cycles').select('id, starts_at_local, ends_at_local').eq('user_id', S.id).eq('status', 'active').single()).data
@@ -355,7 +357,10 @@ test('the re-check: placed from the result, refused before the spacing, fresh in
     await add.click(); await expect(page.getByText(/re-check is due \d{4}-\d{2}-\d{2}/i).first()).toBeVisible()
     expect(((await db.from('plan_blocks').select('id').eq('user_id', S.id).eq('task_type', 'recheck').is('cancelled_at', null)).data ?? []).length).toBe(0); expect(await attempts()).toBe(before)
   }))
-  const shift2=await shiftStudentTimeline(S.id,1,owned)
+  // Enough whole weeks that the stored due date has arrived on any weekday: repairs moved to the cycle end make it late in a week that has only just begun.
+  const due = ((await db.from('repair_threads').select('next_recheck_due_at').eq('user_id', S.id).not('next_recheck_due_at', 'is', null).throwOnError()).data ?? []).map(t => String(t.next_recheck_due_at).slice(0, 10)).sort().at(-1)!
+  const behind = Math.round((Date.parse(due) - Date.parse(todayInZone('Europe/London'))) / 86_400_000)
+  const shift2=await shiftStudentTimeline(S.id,Math.max(1,Math.ceil(behind/7)),owned)
   S.timeFixtures.push({id:'T2',student:S.id,...shift2,proves:'eligible re-check after a coherent prior week of repair history',cannotProve:'that a real week elapsed, reminders or cron'})
   await rec.browser('the weekly review in the UI opens the next week (the re-check cannot fit the closed one, as the app said): every unfinished study task is recorded as not done, then saved', () => expecting([NAV_ABORT], async () => {
     await page.goto('/app/review-week')

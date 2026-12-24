@@ -32,7 +32,18 @@ async function main() {
     if (ins.error) throw new Error('task fixture failed: ' + ins.error.message)
     {
       const { Client } = nodeRequire('pg'); const { parse } = nodeRequire('dotenv'); const { configuration } = nodeRequire('./scripts/lib/migrations.cjs')
-      const cfg = configuration(['--env=staging', '--dry-run'], parse(fs.readFileSync('.env.staging.local'))); const pg = new Client({ ...cfg.connection }); await pg.connect()
+      // The SQL must reach the SAME database as the students above: loopback for a local stack, else the staging project the app keys name.
+      const target = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!)
+      let connection
+      if (target.hostname === '127.0.0.1') {
+        if (process.env.SUPABASE_DB_HOST !== '127.0.0.1') throw new Error('Local app but a non-local database host; refusing.')
+        connection = { host: '127.0.0.1', port: Number(process.env.SUPABASE_DB_PORT), user: process.env.SUPABASE_DB_USER, password: process.env.SUPABASE_DB_PASSWORD, database: 'postgres' }
+      } else {
+        const cfg = configuration(['--env=staging', '--dry-run'], parse(fs.readFileSync('.env.staging.local')))
+        if (target.hostname !== `${cfg.identity}.supabase.co`) throw new Error('The SQL target differs from the app target; refusing.')
+        connection = cfg.connection
+      }
+      const pg = new Client({ ...connection }); await pg.connect()
       try {
         await pg.query('begin'); await pg.query("select set_config('roadmap.continuation_command','on',true)")
         await pg.query(`insert into public.plan_blocks (id,user_id,cycle_id,title,detail,task_type,origin,priority,placement,execution,local_date,day,duration_minutes,duration,created_by,continued_from_task_id,carry_intent)

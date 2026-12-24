@@ -33,5 +33,12 @@ check('the student opted out meanwhile: cancel', JSON.stringify(sendDecision({ .
 check('the appointment moved or finished: cancel', JSON.stringify(sendDecision({ ...c, stillPlanned: false })) === '{"action":"cancel","reason":"no_longer_relevant"}')
 check('exam sat meanwhile: cancel', JSON.stringify(sendDecision({ ...c, examSat: true })) === '{"action":"cancel","reason":"exam_complete"}')
 check('inside quiet hours at send time: later, not now', sendDecision({ ...c, now: new Date('2026-11-09T22:00:00Z') }).action === 'later')
+console.log('\nClock changes\n')
+// London springs forward at 01:00 on 28 Mar 2027 and falls back at 02:00 on 31 Oct 2027.
+check('the night the clocks go forward, quiet hours still end at 08:00 local (07:00 UTC)', outsideQuiet(new Date('2027-03-28T00:30:00Z'), 'Europe/London', prefs).toISOString() === '2027-03-28T07:00:00.000Z')
+check('the night the clocks go back, they end at 08:00 local (08:00 UTC)', outsideQuiet(new Date('2027-10-31T00:30:00Z'), 'Europe/London', prefs).toISOString() === '2027-10-31T08:00:00.000Z')
+check('a quiet end inside the skipped hour still releases the message later that night, never earlier', (() => { const at = new Date('2027-03-28T00:30:00Z'), out = outsideQuiet(at, 'Europe/London', { quietStart: '21:00', quietEnd: '01:30' }); return out.getTime() > at.getTime() && out.getTime() <= at.getTime() + 2 * 3600_000 })())
+check('the same instant is quiet in one timezone and not after the student moves', outsideQuiet(new Date('2027-03-28T23:30:00Z'), 'Europe/London', prefs).getTime() > Date.parse('2027-03-28T23:30:00Z') && outsideQuiet(new Date('2027-03-28T23:30:00Z'), 'Asia/Tokyo', prefs).toISOString() === '2027-03-28T23:30:00.000Z')
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

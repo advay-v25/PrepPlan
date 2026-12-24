@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { configuration, transactionalSql, readMigrations, pendingMigrations, migrate } = require('./lib/migrations.cjs');
 
+delete process.env.LOCAL_STACK;   // the cases below describe an ordinary shell; the local-stack refusal has its own case
+
 const local = { MIGRATION_DATABASE_URL: 'postgresql://test:a%40b@127.0.0.1:5432/roadmap_test', MIGRATION_EXPECTED_DATABASE: 'roadmap_test' };
 const hosted = { NEXT_PUBLIC_SUPABASE_URL: 'https://testproject.supabase.co', MIGRATION_EXPECTED_PROJECT_REF: 'testproject', SUPABASE_DB_PASSWORD: 'fake:@/password' };
 const preview = configuration(['--env=local', '--dry-run'], local);
@@ -21,6 +23,15 @@ test('target files must bind identity, mode and confirmation explicitly', () => 
   const remote = configuration(['--env=staging', '--apply', '--confirm-target=testproject'], hosted);
   assert.equal(remote.connection.password, hosted.SUPABASE_DB_PASSWORD);
   assert.equal(remote.connection.ssl.rejectUnauthorized, true);
+});
+
+test('a loaded local stack refuses every hosted target', () => {
+  process.env.LOCAL_STACK = '1';
+  try {
+    assert.throws(() => configuration(['--env=staging', '--dry-run'], hosted), /refusing a hosted target/);
+    assert.throws(() => configuration(['--env=production', '--apply', '--confirm-target=testproject'], hosted), /refusing a hosted target/);
+    assert.ok(configuration(['--env=local', '--dry-run'], local));
+  } finally { delete process.env.LOCAL_STACK; }
 });
 
 test('checksum drift or a missing applied file prevents replay', () => {

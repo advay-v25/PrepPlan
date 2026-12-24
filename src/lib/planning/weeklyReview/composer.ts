@@ -173,7 +173,7 @@ type PlanRow = { task_type?: unknown; lm_id?: unknown; title?: unknown; duration
 export type Displaced = { title: string; mode: 'moved_back' | 'shortened'; minutesRemoved: number; reason: string }
 
 /** What new work is no longer in the week, or is shorter, compared with a week that had no continuing work. */
-export function explainDisplacement(baseline: PlanRow[], reduced: PlanRow[]): Displaced[] {
+export function explainDisplacement(baseline: PlanRow[], reduced: PlanRow[], reason = 'Continuing work from last week took this time.'): Displaced[] {
   const keep = new Map<string, number>()
   for (const r of reduced) if (['study', 'review'].includes(String(r.task_type)) && typeof r.lm_id === 'string' && r.lm_id) keep.set(r.lm_id, (keep.get(r.lm_id) ?? 0) + Number(r.duration_minutes ?? 0))
   const original = new Map<string, { title: string; minutes: number }>()
@@ -187,7 +187,7 @@ export function explainDisplacement(baseline: PlanRow[], reduced: PlanRow[]): Di
   for (const [id, item] of original) {
     const was = item.minutes, now = keep.get(id) ?? 0
     if (now >= was) continue
-    out.push({ title: item.title, mode: now === 0 ? 'moved_back' : 'shortened', minutesRemoved: was - now, reason: 'Continuing work from last week took this time.' })
+    out.push({ title: item.title, mode: now === 0 ? 'moved_back' : 'shortened', minutesRemoved: was - now, reason })
   }
   return out
 }

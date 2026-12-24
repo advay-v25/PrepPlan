@@ -54,7 +54,7 @@ export function MockProposalNote({ mock, busy, onToggle, onEstimates }: { mock: 
         {p && parts(p.debrief, 'Debrief the mock')}
         {p && parts(p.followUp, 'Follow up on what it found')}
         {!mock.declined && mock.keepsBroadRevision && <li><strong>Keeps:</strong> broad revision, aimed at the open areas above.</li>}
-        {!mock.declined && mock.waits.map(w => <li key={w.title}><strong>Waits:</strong> {w.title}. {w.reason}</li>)}
+        {!mock.declined && mock.waits.map((w, i) => <li key={i}><strong>Waits:</strong> {w.title}. {w.reason}</li>)}
       </ul>
       <p className="fine-print">{mock.tradeoff}</p>
       {mock.externalRoute && <p className="fine-print">{mock.externalRoute}</p>}

@@ -51,7 +51,7 @@ async function main() {
   // --- render purity
   const before = { blocks: await cnt('plan_blocks'), props: await cnt('coach_proposals'), msgs: await cnt('coach_messages'), events: await cnt('task_events') }
   const page = await (await s.req('/app/coach')).text()
-  check('Coach page renders with an honest evidence strip', /What I am working from/.test(page) && /Understanding/.test(page))
+  check('Coach page renders with an honest evidence strip', /What I am working from/.test(page) && /outcomes with eligible test observations/.test(page.replace(/<!-- -->/g, '')))
   check('rendering Coach wrote nothing', before.blocks === await cnt('plan_blocks') && before.props === await cnt('coach_proposals') && before.msgs === await cnt('coach_messages') && before.events === await cnt('task_events'))
 
   // --- boundaries

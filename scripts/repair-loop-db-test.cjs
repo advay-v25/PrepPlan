@@ -50,7 +50,11 @@ async function main() {
     await admin.query(sql('../supabase/migrations/20261029_weekly_continuity_account_delete.sql'));
     await admin.query(sql('fixtures/repair-loop.sql'));
     await admin.query('BEGIN');
-    try { await admin.query(sql('../supabase/migrations/20261031_repair_loop.sql')); await admin.query(sql('../supabase/migrations/20270110_recheck_due_date_explicit_zone.sql')); await admin.query('COMMIT'); }
+    try { await admin.query(sql('../supabase/migrations/20261031_repair_loop.sql')); await admin.query(sql('../supabase/migrations/20270110_recheck_due_date_explicit_zone.sql'));
+      // This narrow cluster has no availability model: room is stubbed as always open here. Passed days are still judged by the real guard;
+      // the room check against the clock is proven on the full stack by repair-accept-time-db-test.ts.
+      await admin.query('create function public.first_unfit_day(uuid, text, timestamptz, jsonb, text, text, text, text) returns date language sql as $$ select null::date $$');
+      await admin.query(sql('../supabase/migrations/20270215_repair_accept_time_check.sql')); await admin.query('COMMIT'); }
     catch (e) { await admin.query('ROLLBACK'); throw e; }
 
     for (const id of [OWNER, OTHER, INCOMPLETE, UNVERIFIED, REVIEWER]) {
@@ -249,7 +253,8 @@ async function main() {
       const cid = await cycle('00000000-0000-4000-8000-0000000000c5', await scalar("select ($1::date - 3)::text", [today]), await scalar("select ($1::date + 3)::text", [today]));
       const [t] = await freshThreads(1, 'past');
       const past = await scalar("select ($1::date - 1)::text", [today]);
-      await assert.rejects(accept(await proposal({ cycleId: cid, threadIds: [t.id], attempt: t.opened_from_attempt_id, tasks: [planned('past-1', t.id, past)] }), 'key-past-aaaaaa'), /today or later/);
+      assert.equal((await accept(await proposal({ cycleId: cid, threadIds: [t.id], attempt: t.opened_from_attempt_id, tasks: [planned('past-1', t.id, past)] }), 'key-past-aaaaaa')).code, 'TIME_PASSED');
+      assert.equal(await scalar("select count(*)::int from public.plan_blocks where id='past-1'"), 0);
       assert.equal((await accept(await proposal({ cycleId: cid, threadIds: [t.id], attempt: t.opened_from_attempt_id, tasks: [planned('today-1', t.id, today)] }), 'key-today-aaaa')).ok, true);
     });
     await admin.query(`create function public.fail_repair_event() returns trigger language plpgsql as $$

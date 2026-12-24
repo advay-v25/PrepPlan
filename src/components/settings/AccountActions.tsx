@@ -5,6 +5,9 @@ import { useRouter } from 'next/navigation'
 import { Dialog } from '../ui/Dialog'
 import { signOutThisDevice } from '../../lib/auth/signOutThisDevice'
 
+// Used whenever the server's own answer is missing: it claims neither outcome.
+const UNCONFIRMED = 'We couldn’t confirm whether your account was deleted. Try signing in with your existing email and password. If you get in, the account still exists and you can retry. A failed sign-in alone does not prove deletion. Do not use "Continue with Google" to check, because that can create a new account.'
+
 export function AccountActions({ email }: { email: string }) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
@@ -51,20 +54,20 @@ export function AccountActions({ email }: { email: string }) {
       const response = await fetch('/api/account/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmEmail: confirmText }) })
       if (response.status === 401) {
         // Signed out or already deleted (for example a lost earlier response): do not guess; say what is known.
-        setError('This session is no longer signed in. Your earlier deletion may have completed, but this response cannot confirm it. Try signing in with your existing email and password. A failed sign-in alone does not prove deletion. Do not use "Continue with Google" to check, because that can create a new account.')
+        setError('We couldn’t confirm whether your account was deleted. This session is no longer signed in, so an earlier deletion may have completed. Try signing in with your existing email and password. A failed sign-in alone does not prove deletion. Do not use "Continue with Google" to check, because that can create a new account.')
         setLoading(false); return
       }
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         // The server's message is written for the student: it says whether anything was deleted and what to do next.
-        setError(body?.error ?? 'Something went wrong. Nothing was deleted. Try again, or email support.')
+        setError(body?.error ?? UNCONFIRMED)
         setNeedsSignIn(body?.code === 'RECENT_SIGN_IN_REQUIRED')
         setLoading(false)
         return
       }
       router.push('/')
     } catch {
-      setError('We could not reach PrepPlan, so it is not confirmed whether your account was deleted. Try signing in with your existing email and password. If you get in, the account still exists and you can retry. A failed sign-in alone does not prove deletion. Do not use "Continue with Google" to check, because that can create a new account.')
+      setError(UNCONFIRMED)
       setLoading(false)
     }
   }

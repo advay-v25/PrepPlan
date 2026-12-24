@@ -1,8 +1,10 @@
 /**
- * Load and approve the 2027 authored draft bank (output/question-bank/2027/draft-bank.json) into a target
- * Supabase project via Supabase REST/RPC for tester preview. Requires explicit --confirm-target=<ref>.
+ * Load the 2027 authored DRAFT bank into an isolated local preview stack, through the real reviewer commands, so the reviewer screens can be exercised
+ * on realistic volume. It refuses any target that is not loopback: it creates its own reviewer account and asserts rights, so what it loads is test
+ * data and must never sit beside real students. Even there, nothing it loads is servable (its provenance is "preview" and no person is registered:
+ * see supabase/migrations/20270219_human_review_provenance.sql).
  *
- *   node scripts/load-production-preview-bank.cjs --confirm-target=woboyakjtgltgekwtddo
+ *   node scripts/load-production-preview-bank.cjs --env-file=<local stack.env> --confirm-target=127
  */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -31,11 +33,12 @@ async function main() {
   const args = process.argv.slice(2)
   const root = path.resolve(__dirname, '..')
   const envFile = arg(args, 'env-file', '.env.local')
-  const env = parse(fs.readFileSync(path.join(root, envFile)))
+  const env = parse(fs.readFileSync(path.resolve(root, envFile)))
   const url = env.NEXT_PUBLIC_SUPABASE_URL
   const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_SECRET_KEY
   const anonKey = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   if (!url || !serviceKey || !anonKey) throw new Error(`Missing Supabase URL/keys in ${envFile}`)
+  if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('This loader writes test data only: it runs against a loopback preview stack and refuses every hosted project.')
   const ref = new URL(url).hostname.split('.')[0]
   if (!args.includes(`--confirm-target=${ref}`)) throw new Error(`Pass --confirm-target=${ref} to confirm target project.`)
 
@@ -196,7 +199,7 @@ async function main() {
     const { count } = await admin.from(t).select('*', { count: 'exact', head: true }).throwOnError()
     counts[t] = count
   }
-  console.log('Final production counts:', counts)
+  console.log('Final preview-stack counts:', counts)
 }
 
 main().catch(e => { console.error(e); process.exit(1) })

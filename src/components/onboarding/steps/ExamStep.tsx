@@ -32,7 +32,8 @@ export function ExamStep({
   const [selected, setSelected] = useState<string | null>(state.profile?.exam_window_id ?? null)
   const [registered, setRegistered] = useState<'yes' | 'not_yet'>(state.profile?.registered ? 'yes' : 'not_yet')
   const [examDate, setExamDate] = useState<string>(state.profile?.exam_date ?? '')
-  const timezone = state.profile?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  // A new profile carries the database's default zone, which was never this student's: only a zone saved with an exam target is kept.
+  const timezone = (state.profile?.exam_window_id ? state.profile.timezone : null) || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
   const sitting = windows.find(w => w.id === selected) ?? null
   const today = todayInZone(timezone)

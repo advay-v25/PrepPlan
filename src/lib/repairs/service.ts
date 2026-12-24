@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '../supabase/admin'
 import { addDays, todayInZone, type StudyWeek } from '../planning/studyWeek'
 import { loadPlacementContext } from '../planning/pulse/generateWeek'
+import { fitFrom } from '../planning/pulse/firstCycle'
 import { busyFromTimed, gapsAfterAccepted } from '../planning/pulse/gaps'
 import { planRepairFollowUp, REPAIR_POLICY_VERSION, type PlanThread, type PlanResult } from './plan'
 
@@ -69,7 +70,7 @@ const version = async (userId: string, cycleId: string, threadIds: string[], att
 }
 
 /** Builds and SAVES a proposal; touches no task. The browser later accepts it by id, never by task rows. */
-export async function previewRepairFollowUp(userId: string, input: PreviewInput): Promise<PreviewResult> {
+export async function previewRepairFollowUp(userId: string, input: PreviewInput, now = new Date()): Promise<PreviewResult> {
   const admin = createAdminClient()
   const state = await getRepairState(userId, input.attemptId, input.alsoAttemptIds ?? [])
   if (!state.ok) return { ok: false, code: state.code === 'not_found' ? 'not_found' : state.code === 'not_scored' ? 'not_scored' : 'failed', message: state.message }
@@ -85,7 +86,7 @@ export async function previewRepairFollowUp(userId: string, input: PreviewInput)
   const { data: cycle } = await admin.from('planning_cycles').select('id, starts_at_local, ends_at_local, timezone, revision').eq('user_id', userId).eq('status', 'active').maybeSingle()
   if (!cycle?.starts_at_local || !cycle.ends_at_local) return { ok: false, code: 'no_open_week', message: 'There is no open week to place this in. Review your week first.', reviewUrl: '/app/review-week' }
   const tz = (cycle.timezone as string | null) ?? 'UTC'
-  const today = todayInZone(tz)
+  const today = todayInZone(tz, now)
   const start = cycle.starts_at_local as string, end = cycle.ends_at_local as string
   const days: string[] = []; for (let d = start; d <= end && days.length < 14; d = addDays(d, 1)) days.push(d)
   if (today > end) return { ok: false, code: 'no_open_week', message: 'Your open week has ended. Review it to open the next one; this follow-up will be offered there.', reviewUrl: '/app/review-week' }
@@ -101,8 +102,10 @@ export async function previewRepairFollowUp(userId: string, input: PreviewInput)
     severity: (r.severity ?? null) as string | null, occurrence: r.occurrence_count as number, scopeNotes: ((r.concept as any)?.scope_notes ?? null) as string | null, takenOn }))
 
   const week = { startDate: start, endDate: end, days, timezone: tz, anchorDay: 0, classLed: false } as StudyWeek
-  const ctx = await loadPlacementContext(userId, week)
-  const { data: planned } = await admin.from('plan_blocks').select('local_date, duration_minutes, execution, placement, starts_at').eq('user_id', userId).eq('cycle_id', cycle.id as string).is('cancelled_at', null).not('local_date', 'is', null)
+  // Placed from a little ahead of now, so reading the preview cannot by itself make acceptance refuse it as passed.
+  const ctx = await loadPlacementContext(userId, week, fitFrom(now))
+  // Everything dated in these days holds its time, whichever week it belongs to: acceptance counts the same set.
+  const { data: planned } = await admin.from('plan_blocks').select('local_date, duration_minutes, execution, placement, starts_at').eq('user_id', userId).is('cancelled_at', null).in('local_date', days)
   const openBlocks = (planned ?? []).filter(b => !['completed', 'skipped', 'deferred', 'cancelled'].includes(b.execution as string)) // same set class_day_packs packs
   const used: Record<string, number> = {}
   for (const b of openBlocks) used[b.local_date as string] = (used[b.local_date as string] ?? 0) + Number(b.duration_minutes ?? 0)
@@ -132,7 +135,7 @@ export async function previewRepairFollowUp(userId: string, input: PreviewInput)
 
 export type AcceptResult =
   | { ok: true; replayed: boolean; taskIds: string[]; checkTaskId: string | null; waitingChecks: { threadIds: string[]; earliestDate: string }[] }
-  | { ok: false; code: 'stale' | 'unavailable' | 'cycle_changed' | 'already_accepted' | 'access' | 'not_found' | 'invalid' | 'failed'; message: string }
+  | { ok: false; code: 'stale' | 'time_passed' | 'unavailable' | 'cycle_changed' | 'already_accepted' | 'access' | 'not_found' | 'invalid' | 'failed'; message: string }
 
 /** `db` is the caller's own session, so the command's auth.uid() checks are the real guard. */
 export async function acceptRepairFollowUp(db: SupabaseClient, proposalId: string, key: string): Promise<AcceptResult> {
@@ -149,8 +152,8 @@ export async function acceptRepairFollowUp(db: SupabaseClient, proposalId: strin
   }
   const r = data as any
   if (r?.ok) return { ok: true, replayed: Boolean(r.replayed), taskIds: r.taskIds ?? [], checkTaskId: r.checkTaskId ?? null, waitingChecks: r.waitingChecks ?? [] }
-  const code = ({ STALE_PROPOSAL: 'stale', PROPOSAL_UNAVAILABLE: 'unavailable', CYCLE_CHANGED: 'cycle_changed', ALREADY_ACCEPTED: 'already_accepted' } as const)[r?.code as 'STALE_PROPOSAL'] ?? 'failed'
-  const message = { stale: 'Your week or this result changed after the follow-up was prepared. Review it again; your choices are kept.', unavailable: 'This follow-up expired. Prepare it again.',
+  const code = ({ STALE_PROPOSAL: 'stale', TIME_PASSED: 'time_passed', PROPOSAL_UNAVAILABLE: 'unavailable', CYCLE_CHANGED: 'cycle_changed', ALREADY_ACCEPTED: 'already_accepted' } as const)[r?.code as 'STALE_PROPOSAL'] ?? 'failed'
+  const message = { stale: 'Your week or this result changed after the follow-up was prepared. Review it again; your choices are kept.', time_passed: 'Some of the proposed time has passed or no longer has room, so nothing was added. Review the follow-up again; your choices are kept.', unavailable: 'This follow-up expired. Prepare it again.',
     cycle_changed: 'Your open week changed. Review the week, then prepare this again.', already_accepted: 'This follow-up was already accepted.', failed: 'Save not confirmed.' }[code]
   return { ok: false, code, message }
 }

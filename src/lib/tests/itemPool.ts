@@ -1,5 +1,6 @@
 import { createAdminClient } from '../supabase/admin'
 import type { allowedTiers } from '../diagnostic/blueprint'
+import { conceptOutcomeMap } from '../ops/sharedReads'
 import { eligibleItems, FIXTURE_PROVENANCE } from '../diagnostic/itemState'
 import { getPaperManifestId } from '../planning/pulse/paper'
 import { readAll } from '../supabase/readAll'
@@ -45,7 +46,7 @@ async function loadEligibleItemPoolUncached(userId: string, readingIds: string[]
       return items.order('id').range(a, z)
     }),
     readAll<{ id: string; reading_id: string }>((a, z) => admin.from('reading_los').select('id,reading_id').in('reading_id', [...new Set(readingIds)]).order('id').range(a, z)),
-    readAll<{ concept_id: string; outcome_id: string }>((a, z) => admin.from('concept_outcome_map').select('concept_id,outcome_id').order('concept_id').order('outcome_id').range(a, z)),
+    conceptOutcomeMap(),
   ])
   // A held-out question already pinned to another open rehearsal of this student is not available to a new one.
   const pinned = source === 'heldout' ? await pinnedRehearsalItems(userId) : []

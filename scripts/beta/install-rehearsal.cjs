@@ -48,6 +48,7 @@ const CURRENT = [
   ['place_repair_check reads the due date in an explicit zone', "select pg_get_functiondef('public.place_repair_check(uuid[],text)'::regprocedure) ~ 'next_recheck_due_at at time zone ''UTC''' v"],
   ['first-week acceptance refuses a second copy and a passed timed task', "select pg_get_functiondef('public.accept_onboarding_preview(uuid,integer)'::regprocedure) ~ 'ALREADY_ACCEPTED' and pg_get_functiondef('public.accept_onboarding_preview(uuid,integer)'::regprocedure) ~ 'extra_window_conflict' v"],
   ['accept_repair_proposal writes the due date in an explicit zone', "select pg_get_functiondef('public.accept_repair_proposal(uuid,text)'::regprocedure) ~ 'timestamp at time zone ''UTC''' v"],
+  ['accept_repair_proposal checks the whole proposal against the clock before writing', "select pg_get_functiondef('public.accept_repair_proposal(uuid,text)'::regprocedure) ~ 'TIME_PASSED' and pg_get_functiondef('public.accept_repair_proposal(uuid,text)'::regprocedure) ~ 'first_unfit_day' v"],
 ]
 /** A fresh install carries reference data only: no accounts, no questions, no batches, no sign-offs, no provider secrets, no synthetic residue. */
 const EMPTY = ['auth.users', 'public.profiles', 'public.assessment_items', 'public.item_batches', 'public.concept_signoffs', 'public.curriculum_concepts', 'public.assessment_attempts', 'public.mock_reports']

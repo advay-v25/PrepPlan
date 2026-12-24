@@ -8644,6 +8644,10 @@ button:not(:disabled):active {
   border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
 }
 
+/* The same effect rows inside Settings, outside the onboarding frame: stacked, with room between them and the choice below. */
+.settings-classes-done .ob-impact-row { display: grid; gap: var(--space-1); margin: var(--space-3) 0; }
+.settings-classes-done [data-setup-preview] > button { margin-right: var(--space-3); }
+
 /* ═══ Home ═══════════════════════════════════════════════════════════════
    One vertical rhythm (--home-gap) between every block, so sections never
    touch or float. Cards share one surface; only "Up next" is filled. */

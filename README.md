@@ -11,7 +11,7 @@ Next.js 16 (App Router) · Supabase (Auth + Postgres + RLS) · Zod · NVIDIA-hos
 ## Run
 ```bash
 cp .env.example .env.local   # fill in Supabase + NVIDIA keys; never commit .env.local
-npm install
+npm ci                       # Node 22 or newer (required by @supabase/supabase-js); install from the lockfile
 npm run dev                  # http://localhost:3000
 ```
 

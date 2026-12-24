@@ -3,7 +3,7 @@ import { activeCycleRow, openingReviewRecap, ownedBlocks, profileRow } from '../
 import { perRequest, minuteOf } from '../../ops/perRequest'
 import { getActiveRoadmap } from '../../curriculum/roadmapService'
 import { lastStudyDate } from '../pulse/generateWeek'
-import { weekForDate } from '../schedule'
+import { planningWeekFor } from '../schedule'
 import { bookedMockDemands, savedEstimates, usableDays } from '../usableTime'
 import { catchUpFit, type OwedPiece } from './catchUp'
 import { forecastStudy, spokenFor, type ReadingTask } from './firstPass'
@@ -11,6 +11,7 @@ import { SEEDED_MINUTES_PER_EFFORT_UNIT } from '../../curriculum/roadmap'
 import { NEW_CONTENT_DAILY_CAP_EFFORT_UNITS } from '../pulse/generateWeek'
 import { addDays, daysBetween } from '../studyWeek'
 import { loadExamStatus } from '../../exam/status'
+import { FINAL_WEEK_DAYS } from '../../exam/finalStretch'
 import { loadClosedCycleObservations, type ClosingAnswers } from '../cycleObservationService'
 import { OBSERVATION_RULES } from '../cycleObservation'
 import { chainOf, terminalIds } from '../taskLineage'
@@ -62,7 +63,7 @@ async function usableFit(userId: string, o: { now: Date; today: string; daysToEx
   const from = o.closingId && open && addDays(open, 1) > o.today ? addDays(open, 1) : o.today
   const end = addDays(o.today, o.daysToExam - RECOVERY.reserveWeeks * 7)
   const [week, profile, estimates, repairs] = await Promise.all([
-    weekForDate(userId, from), profileRow(userId), savedEstimates(userId),
+    planningWeekFor(userId, from), profileRow(userId), savedEstimates(userId),
     createAdminClient().from('repair_threads').select('id').eq('user_id', userId).in('status', ['open', 'proposed']).throwOnError(),
   ])
   const [usable, blocks] = await Promise.all([usableDays(userId, { from, end, today: o.today, now: o.now, timezone: week.timezone, route: o.active.input.route, horizon: lastStudyDate(o.active.roadmap), excludeCycleId: o.closingId }), ownedBlocks(userId)])
@@ -153,6 +154,7 @@ export async function recoveryInputs(userId: string, now = new Date(), preview?:
     revisionMinutesPerWeek: revision, fit,
     fitMissing: fit ? undefined : unreadable ? 'unreadable' : daysToExam === null || daysToExam < 0 ? 'no_exam' : 'no_roadmap',
     weeksLeft: daysToExam === null || daysToExam < 0 ? null : Math.floor(daysToExam / 7),
+    finalWeek: daysToExam !== null && daysToExam >= 0 && daysToExam <= FINAL_WEEK_DAYS,
     chosen: choices?.path ?? null,
   }
 }

@@ -49,6 +49,8 @@ export type RecoveryInput = {
   fit: CatchUpFit | null
   fitMissing?: 'no_exam' | 'no_roadmap' | 'unreadable'
   weeksLeft: number | null
+  /** The student is in the last week before the exam: nothing owed is squeezed into it. */
+  finalWeek?: boolean
   chosen: PathKey | null
 }
 export type RecoveryStatus = {
@@ -63,6 +65,8 @@ export type RecoveryStatus = {
   paths: RecoveryPath[]
   chosen: PathKey | null
   rule: string
+  /** In the last week nothing owed is scheduled, so surfaces give no catch-up figures to act on. */
+  finalWeek?: boolean
 }
 const hours = (m: number) => Math.round((m / 60) * 10) / 10
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
@@ -128,6 +132,9 @@ export function recoveryStatus(i: RecoveryInput): RecoveryStatus {
 
   const base = { numbers, rule, tradeoff: owed ? tradeoffOf(fit) : null }
   if (!owed) return { ...base, level: 'on_track', headline: 'On track', why: ['No accepted work is waiting to be caught up.'], paths: [], chosen: null }
+
+  if (i.finalWeek) return { ...base, finalWeek: true, tradeoff: null, level: 'catching_up', headline: 'Unfinished work waits in your final week', paths: [], chosen: null,
+    why: [`${plural(i.owedItems, 'piece')} of accepted work (${hours(i.owedMinutes)} h still owed) ${i.owedItems === 1 ? 'is' : 'are'} unfinished.`, 'None of it is squeezed into your final week and no recovery path is asked of you. Follow the final-week list; the rest stays recorded.'] }
 
   const why = [
     `${plural(i.owedItems, 'piece')} of accepted work (${hours(i.owedMinutes)} h still owed) ${i.owedItems === 1 ? 'is' : 'are'} unfinished and still wanted, counted once even if carried across weeks.`

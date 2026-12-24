@@ -131,5 +131,23 @@ console.log('\nFit against real gaps\n')
   eq('no windows gives an empty day', allocateDay({ capacityMinutes: 0, minutesPerEffortUnit: 60, repairs: [], unstableConcepts: [], pendingModules: [study('a', 1)], phase: 'first_pass', gaps: [] }).portions, [])
 }
 
+{
+  console.log('\nOwed class follow-up and routine revision\n')
+  const covered = { ...module('rev', 2), coverage: 'studied' as const }
+  const day = (minutes: number, held?: number[], after = false) => allocateDay({
+    capacityMinutes: minutes, gaps: [{ start: 540, end: 540 + minutes }], minutesPerEffortUnit: 60, repairs: [], unstableConcepts: [], pendingModules: [],
+    phase: 'revision', revisionTargets: [covered], revisionShare: 1, revisionAfterNewStudy: after, heldForClassWork: held,
+  }).portions.filter(p => p.priorityLane === 'consolidation').reduce((n, p) => n + p.durationMinutes, 0)
+  eq('on its own, revision takes the 48 minutes that reading needs', day(60), 48)
+  eq('held class work comes first and revision uses what is left', day(60, [40]), 20)
+  eq('too little left for a sitting: revision waits', day(25, [20]), 0)
+  eq('class work that cannot fit holds nothing, so revision uses the slot', day(30, [45]), 30)
+  const mix = (held?: number[]) => allocateDay({
+    capacityMinutes: 120, gaps: [{ start: 540, end: 660 }], minutesPerEffortUnit: 60, repairs: [{ id: 'r1', title: 'Repair: FSA', durationMinutes: 30 }], unstableConcepts: [],
+    pendingModules: [module('new', 1)], phase: 'first_pass', revisionTargets: [covered], revisionAfterNewStudy: true, heldForClassWork: held,
+  }).portions
+  eq('holding class work changes neither the repair nor the new study', mix([30]).filter(p => p.priorityLane !== 'consolidation'), mix().filter(p => p.priorityLane !== 'consolidation'))
+}
+
 console.log(`\n${passed} passed, ${failed} failed\n`)
 if (failed > 0) process.exit(1)
