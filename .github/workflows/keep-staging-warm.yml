@@ -1,20 +1,50 @@
-name: Keep Staging Supabase Warm
+name: Keep Staging and Production Supabase Warm
 
 on:
   schedule:
-    # Run every 3 days so the free-tier staging project never hits the 7-day inactivity pause
-    - cron: '0 6 */3 * *'
+    # Run daily so neither free-tier Supabase project hits the 7-day inactivity pause
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping staging Supabase REST API
+      - name: Ping staging Supabase REST and Auth
         env:
           STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_SUPABASE_SECRET_KEY: ${{ secrets.STAGING_SUPABASE_SECRET_KEY }}
         run: |
           curl -fsS "https://mnlezctdqkdfgvmipmcj.supabase.co/rest/v1/topics?select=id&limit=1" \
             -H "apikey: $STAGING_SUPABASE_ANON_KEY" \
             -H "Authorization: Bearer $STAGING_SUPABASE_ANON_KEY" \
-            > /dev/null
+            -H "Cache-Control: no-cache" > /dev/null
+          curl -fsS "https://mnlezctdqkdfgvmipmcj.supabase.co/auth/v1/health" \
+            -H "apikey: $STAGING_SUPABASE_ANON_KEY" > /dev/null
+          if [ -n "$STAGING_SUPABASE_SECRET_KEY" ]; then
+            curl -fsS "https://mnlezctdqkdfgvmipmcj.supabase.co/rest/v1/schema_migrations?select=version&limit=1" \
+              -H "apikey: $STAGING_SUPABASE_SECRET_KEY" \
+              -H "Authorization: Bearer $STAGING_SUPABASE_SECRET_KEY" \
+              -H "Cache-Control: no-cache" > /dev/null
+            curl -fsS "https://mnlezctdqkdfgvmipmcj.supabase.co/auth/v1/admin/users?per_page=1" \
+              -H "apikey: $STAGING_SUPABASE_SECRET_KEY" \
+              -H "Authorization: Bearer $STAGING_SUPABASE_SECRET_KEY" > /dev/null
+          fi
+
+      - name: Ping production Supabase REST, Auth, and Health
+        env:
+          PROD_SUPABASE_ANON_KEY: ${{ secrets.PROD_SUPABASE_ANON_KEY }}
+          PROD_HEALTHCHECK_SECRET: ${{ secrets.PROD_HEALTHCHECK_SECRET }}
+        run: |
+          if [ -n "$PROD_SUPABASE_ANON_KEY" ]; then
+            curl -fsS "https://woboyakjtgltgekwtddo.supabase.co/rest/v1/topics?select=id&limit=1" \
+              -H "apikey: $PROD_SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $PROD_SUPABASE_ANON_KEY" \
+              -H "Cache-Control: no-cache" > /dev/null
+            curl -fsS "https://woboyakjtgltgekwtddo.supabase.co/auth/v1/health" \
+              -H "apikey: $PROD_SUPABASE_ANON_KEY" > /dev/null
+          fi
+          if [ -n "$PROD_HEALTHCHECK_SECRET" ]; then
+            curl -fsS "https://www.prepplan.si/api/health?ready=1" \
+              -H "Authorization: Bearer $PROD_HEALTHCHECK_SECRET" > /dev/null
+          fi
